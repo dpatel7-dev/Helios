@@ -1,0 +1,73 @@
+'use strict';
+// Helios's settings: your RunPod API key and your three endpoints, kept in ~/.helios/config.json, readable by you
+// only. Environment variables win over the file (RUNPOD_API_KEY, HELIOS_HYPERION, HELIOS_PHAETHON, HELIOS_CODE,
+// HELIOS_SITE, HELIOS_LINE), so a script or a company's server can use Helios without the file.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const DEFAULT_SITE = 'https://djp7.pythonanywhere.com';
+const LINES = ['primal', 'nyx'];
+const home = () => process.env.HELIOS_HOME || path.join(os.homedir(), '.helios');
+const file = () => path.join(home(), 'config.json');
+
+/** The website Helios came from (the installer remembers it), if it did. */
+function hub() {
+  try {
+    const s = fs.readFileSync(path.join(home(), 'hub'), 'utf8').trim();
+    return /^https?:\/\//.test(s) ? s : '';
+  } catch { return ''; }
+}
+
+function readFile() {
+  try { return JSON.parse(fs.readFileSync(file(), 'utf8')) || {}; } catch { return {}; }
+}
+
+/** What Helios uses: {key, endpoints: {hyperion, phaethon, code}, site, line}. */
+function load() {
+  const f = readFile();
+  const ep = f.endpoints || {};
+  const env = process.env;
+  const line = String(env.HELIOS_LINE || f.line || 'nyx').toLowerCase();
+  return {
+    key: env.RUNPOD_API_KEY || f.key || '',
+    endpoints: {
+      hyperion: env.HELIOS_HYPERION || ep.hyperion || '',
+      phaethon: env.HELIOS_PHAETHON || ep.phaethon || '',
+      code: env.HELIOS_CODE || ep.code || '',
+    },
+    site: (env.HELIOS_SITE || f.site || hub() || DEFAULT_SITE).replace(/\/+$/, ''),
+    line: LINES.includes(line) ? line : 'nyx',
+  };
+}
+
+/** Save settings (only the ones given change). The file is yours alone (0600), in a folder that's yours alone. */
+function save(changes) {
+  const f = readFile();
+  const out = { ...f, ...changes, endpoints: { ...(f.endpoints || {}), ...((changes && changes.endpoints) || {}) } };
+  for (const k of Object.keys(out.endpoints)) if (!out.endpoints[k]) delete out.endpoints[k];
+  fs.mkdirSync(home(), { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(home(), 0o700); } catch { /* Windows */ }
+  const tmp = file() + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(out, null, 1) + '\n', { mode: 0o600 });
+  try { fs.chmodSync(tmp, 0o600); } catch { /* Windows */ }
+  fs.renameSync(tmp, file());
+  return load();
+}
+
+/** An endpoint ID from what was pasted: the ID itself, or a RunPod address that has it in. */
+function endpointId(text) {
+  const t = String(text || '').trim();
+  const m = t.match(/api\.runpod\.ai\/v2\/([A-Za-z0-9_-]+)/) || t.match(/endpoints?\/([A-Za-z0-9_-]+)/);
+  const id = m ? m[1] : t;
+  return /^[A-Za-z0-9_-]{4,64}$/.test(id) ? id : '';
+}
+
+/** The key, shown safely: the start and the last 4. */
+function masked(key) {
+  if (!key) return '(none)';
+  return key.length <= 10 ? '•'.repeat(key.length) : key.slice(0, 4) + '…' + key.slice(-4);
+}
+
+module.exports = { load, save, endpointId, masked, file, home, LINES, DEFAULT_SITE };

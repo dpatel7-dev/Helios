@@ -1,0 +1,326 @@
+'use strict';
+// helios: one place for every Hyperion model. Talk to Phaethon-Nyx and it uses the others as it needs them (the
+// agent), or call any one model yourself. The same models and the same power for a person or a company.
+
+const readline = require('readline');
+const config = require('./config');
+const api = require('./api');
+const agent = require('./agent');
+const M = require('./models');
+const L = require('./look');
+const { readCsv } = require('./files');
+const VERSION = require('../package.json').version;
+
+const HELP = `
+  ${L.bold('helios')}                                talk to Helios (Phaethon-Nyx, using every other model as it needs)
+  ${L.bold('helios')} "a question"                   one answer
+  ${L.bold('helios setup')}                          your RunPod API key and endpoints, once
+  ${L.bold('helios models')}                         every model of every line, and what your endpoint has
+
+  Call one model yourself:
+  ${L.name('kepler', 'helios kepler ask')} "Dinner was $84.50 plus 18%, split 3 ways?"   [--table sales.csv]
+  ${L.name('kepler', 'helios kepler calc')} "round(84.50 * 1.18 / 3, 2)"                [--table sales.csv]
+  ${L.name('kepler', 'helios kepler trade')} prices.csv                          [--short]  (or --made-up 7)
+  ${L.name('kepler', 'helios kepler portfolio')} fund-a.csv fund-b.csv ...
+  ${L.name('hermes', 'helios hermes')} home | battery | robot | sorting | lander | ev | building
+                       [--fleet 40] [--seed 3] [--like '{"mean_out": -5}'  or  mean_out=-5 ...]
+  ${L.name('orion', 'helios orion plan')} jobs.csv people.csv
+  ${L.name('orion', 'helios orion replan')} jobs.csv people.csv --at 11:00 [--add urgent.csv] [--late "Fix the boiler=40"]
+  ${L.name('helios', 'helios sim')} [storm | heat | crash | company | rush | landing | ordinary | all]   [--seed 2]
+  ${L.name('phaethon', 'helios phaethon')} "a question"                    Phaethon on its own, no tools
+  ${L.name('code', 'helios code')} "a question"                        Phaethon Code (to change a project: Phaethon Code's coder.py --runpod)
+  helios call DO '{"key": "value"}'               any request to your hyperion endpoint
+
+  --line nyx | primal   which line (Nyx unless you change it)     --json   the answer as JSON     --think   let Phaethon think first
+
+  Helios only reads the .csv files you name, in this folder (or below it), and sends them only to your own endpoint.
+`;
+
+// ── the command line ────────────────────────────────────────────────────────────────────────────────────
+const VALUED = ['line', 'seed', 'fleet', 'table', 'at', 'add', 'late', 'like', 'made-up', 'wind'];
+
+function parse(argv) {
+  const o = { _: [], late: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--') { o._.push(...argv.slice(i + 1)); break; }
+    const m = a.match(/^--([a-z-]+)(?:=(.*))?$/);
+    if (m && VALUED.includes(m[1])) {
+      const v = m[2] !== undefined ? m[2] : argv[++i];
+      if (v === undefined) throw new Error('--' + m[1] + ' needs a value');
+      if (m[1] === 'late') o.late.push(v); else o[m[1]] = v;
+    } else if (m) o[m[1]] = true;
+    else if (a === '-h') o.help = true;
+    else o._.push(a);
+  }
+  return o;
+}
+
+/** --like as JSON, or key=value words: {"mean_out": -5} */
+function likeOf(o, words) {
+  const like = {};
+  if (o.like) {
+    let j;
+    try { j = JSON.parse(o.like); } catch { throw new Error('--like: JSON, like \'{"mean_out": -5, "leave_hour": [7, 8]}\''); }
+    Object.assign(like, j);
+  }
+  for (const w of words) {
+    const m = w.match(/^([a-z_]+)=(.+)$/);
+    if (!m) throw new Error('"' + w + '": settings look like mean_out=-5');
+    const v = m[2].includes(',') ? m[2].split(',').map(Number) : Number(m[2]);
+    like[m[1]] = Array.isArray(v) ? v : (isNaN(v) ? m[2] : v);
+  }
+  return like;
+}
+
+function int(v, name, lo, hi) {
+  const n = parseInt(v, 10);
+  if (isNaN(n) || n < lo || n > hi) throw new Error('--' + name + ': a whole number from ' + lo + ' to ' + hi);
+  return n;
+}
+
+function waiting() {
+  let shown = false;
+  return (status, ms) => {
+    if (!process.stderr.isTTY) return;
+    process.stderr.write('\r  ' + L.dim((status === 'IN_QUEUE' ? 'waiting for a worker to start' : 'working') + '… ' + Math.round(ms / 1000) + ' s') + '   ');
+    shown = true;
+  };
+}
+
+async function direct(cfg, o) {
+  const [fam, what, ...rest] = o._;
+  const line = o.line || cfg.line;
+  const show = (d, f) => (o.json ? JSON.stringify(d, null, 1) : f(d));
+  const send = (input) => M.send(cfg, { line, ...input }, { onWait: waiting() });
+  if (fam === 'kepler') {
+    if (what === 'ask') {
+      const q = rest.join(' ').trim();
+      if (!q) throw new Error('helios kepler ask "your question"');
+      return show(await send({ do: 'ask', question: q, table: o.table ? readCsv(o.table).text : undefined }), M.showAsk);
+    }
+    if (what === 'calc') {
+      const p = rest.join(' ').trim();
+      if (!p) throw new Error('helios kepler calc "round(84.50 * 1.18 / 3, 2)"');
+      const files = {};
+      let table;
+      if (o.table) { const f = readCsv(o.table); files[f.name] = f.text; table = f.name; }
+      const d = await send({ do: 'tool', name: 'calc', args: table ? { program: p, table } : { program: p }, files });
+      return o.json ? JSON.stringify(d) : '\n  ' + L.bold(d.text);
+    }
+    if (what === 'trade') {
+      const input = { do: 'trade', short: !!o.short };
+      if (rest[0]) { const f = readCsv(rest[0]); input.prices = f.text; input.name = f.name; } else input.made_up = o['made-up'] ? int(o['made-up'], 'made-up', 1, 9999) : 1;
+      return show(await send(input), M.showTrade);
+    }
+    if (what === 'portfolio') {
+      if (rest.length < 2) throw new Error('helios kepler portfolio a.csv b.csv [more.csv ...]');
+      const fs_ = rest.map((r) => readCsv(r));
+      return show(await send({ do: 'portfolio', prices: fs_.map((f) => f.text), names: fs_.map((f) => f.name.replace(/\.csv$/i, '')), short: !!o.short }), M.showPortfolio);
+    }
+    throw new Error('Kepler can: ask, calc, trade, portfolio');
+  }
+  if (fam === 'hermes') {
+    const skills = M.SKILLS[line];
+    if (!skills.includes(what)) throw new Error('Hermes-' + (line === 'nyx' ? 'Nyx' : 'Primal') + '\'s skills: ' + skills.join(', '));
+    const input = { do: 'hermes', skill: what, like: likeOf(o, rest), seed: o.seed ? int(o.seed, 'seed', 1, 999) : 1 };
+    if (o.fleet) input.fleet = int(o.fleet, 'fleet', 1, 5000);
+    if (o.wind) input.wind = Number(o.wind);
+    return show(await send(input), M.showHermes);
+  }
+  if (fam === 'orion') {
+    if (what !== 'plan' && what !== 'replan') throw new Error('Orion can: plan, replan');
+    if (rest.length < 2) throw new Error('helios orion ' + what + ' jobs.csv people.csv');
+    const input = { do: what, jobs: readCsv(rest[0]).text, people: readCsv(rest[1]).text };
+    if (what === 'replan') {
+      if (!o.at) throw new Error('--at: when the day changed, like --at 11:30');
+      input.at = o.at;
+      if (o.add) input.add = readCsv(o.add).text;
+      input.late = {};
+      for (const l of o.late) {
+        const m = l.match(/^(.*)=\s*(\d+(?:\.\d+)?)\s*$/);
+        if (!m) throw new Error('--late "Job name=MINUTES"');
+        input.late[m[1].trim()] = Number(m[2]);
+      }
+    }
+    return show(await send(input), M.showPlan);
+  }
+  if (fam === 'sim') {
+    const sit = what || 'ordinary';
+    const seed = o.seed ? int(o.seed, 'seed', 1, 999) : 1;
+    if (sit === 'all') {
+      const list = (await (cfg.endpoints.hyperion ? send({ do: 'list' }) : api.site(cfg.site, 'catalogue'))).situations;
+      const ids = Array.isArray(list) ? list.map((s) => s.id) : Object.keys(list);
+      const outs = [];
+      for (const id of ids) outs.push(await send({ do: 'sim', situation: id, seed }));
+      return o.json ? JSON.stringify(outs, null, 1) : outs.map(M.showSim).join('\n');
+    }
+    return show(await send({ do: 'sim', situation: sit, seed }), M.showSim);
+  }
+  if (fam === 'phaethon' || fam === 'code') {
+    const q = [what, ...rest].filter(Boolean).join(' ').trim();
+    if (!q) throw new Error('helios ' + fam + ' "your question"');
+    const ep = fam === 'code' ? cfg.endpoints.code : cfg.endpoints.phaethon;
+    if (!ep) throw new Error('No ' + (fam === 'code' ? 'Phaethon-Code-Nyx' : 'Phaethon-Nyx') + ' endpoint yet. Run: helios setup');
+    const msg = await api.chat(ep, cfg.key, [{ role: 'user', content: q }], { prefer: fam === 'code' ? 'phaethon-code' : 'phaethon', think: !!o.think, most: 4000 });
+    return o.json ? JSON.stringify(msg) : '\n' + L.name(fam, '  ' + (fam === 'code' ? 'Phaethon Code' : 'Phaethon') + ':') + '\n' + indent(msg.content);
+  }
+  if (fam === 'call') {
+    let extra = {};
+    if (rest[0]) { try { extra = JSON.parse(rest[0]); } catch { throw new Error("helios call DO '{\"key\": \"value\"}'"); } }
+    if (!what) throw new Error("helios call DO '{\"key\": \"value\"}'");
+    return JSON.stringify(await send({ ...extra, do: what }), null, 1);
+  }
+  return null;
+}
+
+const indent = (t) => String(t || '').split('\n').map((l) => '  ' + l).join('\n');
+
+// ── setup ───────────────────────────────────────────────────────────────────────────────────────────────
+function ask(rl, q, { hidden = false } = {}) {
+  return new Promise((resolve) => {
+    if (!hidden || !process.stdin.isTTY) return rl.question(q, (a) => resolve(a.trim()));
+    process.stdout.write(q);
+    const stdin = process.stdin;
+    let got = '';
+    const onData = (buf) => {
+      for (const ch of buf.toString('utf8')) {
+        if (ch === '\r' || ch === '\n') { stdin.removeListener('data', onData); stdin.setRawMode(false); process.stdout.write('\n'); resolve(got.trim()); return; }
+        if (ch === '\u0003') { process.stdout.write('\n'); process.exit(130); }
+        if (ch === '\u007f' || ch === '\b') got = got.slice(0, -1); else got += ch;
+      }
+    };
+    rl.pause();
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.on('data', onData);
+  });
+}
+
+async function setup() {
+  const cfg = config.load();
+  console.log(L.header('setup: once, then everything just works'));
+  console.log(L.dim('  Your RunPod API key and your endpoints (hyperion-model-training\'s serve/README.md says how to make them).'));
+  console.log(L.dim('  Press Enter to keep what\'s there. They\'re kept in ' + config.file() + ', readable by you only.\n'));
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const key = await ask(rl, '  RunPod API key ' + L.dim('[' + config.masked(cfg.key) + ']') + ': ', { hidden: true });
+    rl.resume();
+    const eps = {};
+    for (const [k, label] of [['hyperion', 'hyperion endpoint (Kepler, Hermes, Orion, the sim)'], ['phaethon', 'phaethon-nyx endpoint'], ['code', 'phaethon-code-nyx endpoint']]) {
+      const a = await ask(rl, '  ' + label + ' ' + L.dim('[' + (cfg.endpoints[k] || 'none') + ']') + ': ');
+      if (!a) continue;
+      const id = config.endpointId(a);
+      if (!id) { console.log(L.fg('#ff7a7a', '    That doesn\'t look like an endpoint ID (like abc123xyz): skipped.')); continue; }
+      eps[k] = id;
+    }
+    const now = config.save({ ...(key ? { key } : {}), endpoints: eps });
+    console.log('\n  Saved. Checking…');
+    if (now.endpoints.hyperion && now.key) {
+      try {
+        const d = await api.run(now.endpoints.hyperion, now.key, { do: 'list' }, { onWait: waiting() });
+        const lines = Object.entries(d.here || {}).map(([l, h]) => l + (h.error ? ' (not there yet)' : ' ✓'));
+        console.log('\r  hyperion: ' + L.fg('#8fd16a', 'answers') + L.dim('  lines: ' + lines.join(', ')) + '          ');
+      } catch (e) { console.log('\r  hyperion: ' + L.fg('#ff7a7a', e.message) + '          '); }
+    }
+    for (const k of ['phaethon', 'code']) {
+      if (!now.endpoints[k] || !now.key) continue;
+      try {
+        const d = await api.request(api.openaiUrl(now.endpoints[k]) + '/models', { key: now.key, timeout: 300000 });
+        console.log('  ' + k + ': ' + L.fg('#8fd16a', 'answers') + L.dim('  ' + (d.data || []).map((m) => m.id).join(', ')));
+      } catch (e) { console.log('  ' + k + ': ' + L.fg('#ff7a7a', e.message)); }
+    }
+    console.log('\n  Now just type ' + L.bold('helios') + '.\n');
+  } finally { rl.close(); }
+  return 0;
+}
+
+// ── talking ─────────────────────────────────────────────────────────────────────────────────────────────
+const TOOL_FAMILY = { look: 'kepler', calc: 'kepler', portfolio: 'kepler', plan_deliveries: 'orion', plan_jobs: 'orion',
+  home_decision: 'hermes', charge_plan: 'hermes', building_plan: 'hermes' };
+
+function onTool(name, args, answer) {
+  const fam = TOOL_FAMILY[name] || 'helios';
+  const first = String(answer).split('\n').find((l) => l.trim()) || '';
+  const short = JSON.stringify(args);
+  console.log('  ' + L.name(fam, '→ ' + name) + L.dim(' ' + (short.length > 90 ? short.slice(0, 87) + '…' : short)));
+  console.log('    ' + L.dim(first.length > 110 ? first.slice(0, 107) + '…' : first));
+}
+
+async function once(cfg, o, text) {
+  const history = [];
+  const reply = await agent.turn(cfg, history, text, { line: o.line || cfg.line, think: !!o.think, onTool: o.json ? () => {} : onTool });
+  if (o.json) return JSON.stringify({ reply, history }, null, 1);
+  return '\n' + L.name('phaethon', '  Helios:') + '\n' + indent(reply);
+}
+
+async function talk(cfg, o) {
+  let line = o.line || cfg.line, think = !!o.think;
+  console.log(L.header(cfg.endpoints.phaethon ? 'Ask anything. /help for the commands, /quit to leave.' : 'Not set up yet: run helios setup (or call a model: helios --help)'));
+  if (!cfg.endpoints.phaethon) return 1;
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: L.fg(L.SUN, '  › ') });
+  let history = [];
+  rl.prompt();
+  for await (const raw of rl) {
+    const text = raw.trim();
+    if (!text) { rl.prompt(); continue; }
+    if (text.startsWith('/')) {
+      const [cmd, ...rest] = text.slice(1).split(/\s+/);
+      if (cmd === 'quit' || cmd === 'exit' || cmd === 'q') break;
+      else if (cmd === 'new') { history = []; console.log(L.dim('  A fresh start.')); }
+      else if (cmd === 'line' && config.LINES.includes(rest[0])) { line = rest[0]; history = []; console.log(L.dim('  Now: the ' + line + ' line.')); }
+      else if (cmd === 'think') { think = rest[0] !== 'off'; console.log(L.dim('  Thinking first: ' + (think ? 'on' : 'off'))); }
+      else if (['kepler', 'hermes', 'orion', 'sim', 'phaethon', 'code'].includes(cmd)) {
+        try { console.log(await direct(cfg, { ...parse(rest), line, _: [cmd, ...parse(rest)._] })); } catch (e) { console.log(L.fg('#ff7a7a', '  ' + e.message)); }
+      } else console.log(L.dim('  /new  start again · /line nyx|primal · /think on|off · /kepler … /hermes … /orion … /sim …  call one model · /quit'));
+      rl.prompt();
+      continue;
+    }
+    try {
+      const reply = await agent.turn(cfg, history, text, { line, think, onTool });
+      console.log('\n' + indent(reply) + '\n');
+    } catch (e) {
+      console.log(L.fg('#ff7a7a', '  ' + e.message));
+      if (history.length && history[history.length - 1].role === 'user') history.pop();
+    }
+    rl.prompt();
+  }
+  rl.close();
+  return 0;
+}
+
+async function main(argv) {
+  let o;
+  try { o = parse(argv); } catch (e) { console.error('  ' + e.message); return 2; }
+  if (o.version) { console.log(VERSION); return 0; }
+  if (o.help || o._[0] === 'help') { console.log(L.header('version ' + VERSION) + HELP); return 0; }
+  if (o.line && !config.LINES.includes(o.line)) { console.error('  --line: ' + config.LINES.join(' or ')); return 2; }
+  const cfg = config.load();
+  const first = o._[0];
+  try {
+    if (first === 'setup') return await setup();
+    if (first === 'models' || first === 'list') {
+      const d = cfg.endpoints.hyperion && cfg.key ? await api.run(cfg.endpoints.hyperion, cfg.key, { do: 'list' }, { onWait: waiting() }) : null;
+      if (o.json) { console.log(JSON.stringify(d || await api.site(cfg.site, 'catalogue'), null, 1)); return 0; }
+      if (d) { console.log(L.header('your endpoint') + M.showList(d)); return 0; }
+      const c = await api.site(cfg.site, 'catalogue');
+      console.log(L.header('not set up: the website\'s list (helios setup for your own endpoint)'));
+      c.families.forEach((f) => console.log('  ' + L.name(f.id, f.name.padEnd(15)) + L.dim(f['for']) + '\n' + Object.values(f.lines).map((m) => '    ' + m.name.padEnd(22) + L.dim(m.size)).join('\n')));
+      return 0;
+    }
+    if (['kepler', 'hermes', 'orion', 'sim', 'phaethon', 'code', 'call'].includes(first)) {
+      const out = await direct(cfg, o);
+      if (process.stderr.isTTY) process.stderr.write('\r' + ' '.repeat(60) + '\r');
+      console.log(out + (o.json ? '' : '\n'));
+      return 0;
+    }
+    if (o._.length) { console.log(await once(cfg, o, o._.join(' ')) + '\n'); return 0; }
+    return await talk(cfg, o);
+  } catch (e) {
+    if (process.stderr.isTTY) process.stderr.write('\r' + ' '.repeat(60) + '\r');
+    console.error('\n  ' + L.fg('#ff7a7a', e.message) + '\n');
+    return 1;
+  }
+}
+
+module.exports = { main, parse, likeOf, direct, HELP };
