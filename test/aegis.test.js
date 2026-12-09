@@ -168,3 +168,46 @@ test('a wrong or changed Aegis key is told plainly', async () => {
     await assert.rejects(api.aegis(cfg, 'GET', 'models'), /doesn't know that key/);
   } finally { g.close(); }
 });
+
+test('Kimi K3 queued: Helios checks the job, asks again once if it fails, and says who answered', async () => {
+  const log = [];
+  let posts = 0, polls = 0, phase = 1, quickSent;
+  const g = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => {
+      const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      log.push(req.method + ' ' + req.url);
+      const job = (id) => send(202, { id, object: 'chat.completion.job', status: 'in_queue', poll: '/aegis/v1/chat/jobs/' + id, retry: 1, warming: true });
+      if (req.method === 'POST' && req.url === '/aegis/v1/chat/completions') {
+        posts++;
+        quickSent = JSON.parse(b).quick;
+        return job('k3-job-' + posts);
+      }
+      if (req.url === '/aegis/v1/chat/jobs/k3-job-1' || phase === 2) return send(502, { error: 'Kimi K3 failed this one: try again.' });
+      if (req.url === '/aegis/v1/chat/jobs/k3-job-2') {
+        polls++;
+        if (polls < 2) return job('k3-job-2');
+        return send(200, { choices: [{ message: { role: 'assistant', content: '<think>hm</think>Done: 42.' } }], served_by: 'Kimi K3' });
+      }
+      return send(404, { error: 'Not here.' });
+    });
+  });
+  await new Promise((r) => g.listen(0, '127.0.0.1', r));
+  try {
+    const api = require('../src/api');
+    const cfg = { ...config.load(), site: 'http://127.0.0.1:' + g.address().port, aegis: KEY };
+    const states = [];
+    const msg = await api.aegisChat(cfg, [{ role: 'user', content: 'six times seven?' }], { onWait: (s, x) => states.push(s === 'quick' ? 'quick:' + x : s) });
+    assert.strictEqual(msg.content, 'Done: 42.');
+    assert.deepStrictEqual(log, ['POST /aegis/v1/chat/completions', 'GET /aegis/v1/chat/jobs/k3-job-1', 'POST /aegis/v1/chat/completions',
+      'GET /aegis/v1/chat/jobs/k3-job-2', 'GET /aegis/v1/chat/jobs/k3-job-2']);
+    assert.ok(states.includes('waking') && states.includes('again') && states.includes('quick:Kimi K3'));
+    assert.strictEqual(quickSent, undefined);
+    // a second failure is told plainly, not retried for ever; quick: false is passed on
+    phase = 2; posts = 0; log.length = 0;
+    await assert.rejects(api.aegisChat(cfg, [{ role: 'user', content: 'x' }], { quick: false }), /failed this one/);
+    assert.strictEqual(quickSent, false);
+    assert.strictEqual(log.filter((l) => l.startsWith('POST')).length, 2);
+  } finally { g.close(); }
+});

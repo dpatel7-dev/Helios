@@ -311,9 +311,13 @@ async function connectorsFor(line, quiet) {
 }
 
 function wakeNote() {
-  let said = false;
-  return (state) => {
-    if (state === 'waking' && !said) { said = true; console.log(L.dim('  The model is waking up (on demand): the first answer after a quiet spell takes 10-20 minutes…')); }
+  const said = new Set();
+  const once = (k, text) => { if (!said.has(k)) { said.add(k); console.log(L.dim(text)); } };
+  return (state, extra) => {
+    if (state === 'waking') once('waking', '  The model is waking up (it only runs while it\'s answering): the first answer after a quiet spell takes a few minutes…');
+    if (state === 'working') once('working', '  Still working on it (a long answer)…');
+    if (state === 'again') once('again', '  That try failed: asking again…');
+    if (state === 'quick') once('quick:' + extra, '  (answered by ' + extra + ')');
   };
 }
 

@@ -79,7 +79,7 @@ async function chat(endpoint, key, messages, { tools, prefer = 'phaethon', think
 
 // ── Aegis: through the website's gateway, with your Aegis key ───────────────────────────────────────────────────
 /** One request to the Aegis gateway. On demand: while a model wakes (503 + Retry-After) it waits and asks again. */
-async function aegis(cfg, method, rest, body, { onWait, wait = 1500000 } = {}) {
+async function aegis(cfg, method, rest, body, { onWait, wait = 1500000, job = false } = {}) {
   if (!cfg.aegis) throw new HeliosError('No Aegis key yet. If you were given one: helios aegis');
   const url = cfg.site + '/aegis/v1/' + rest;
   const start = Date.now();
@@ -100,8 +100,9 @@ async function aegis(cfg, method, rest, body, { onWait, wait = 1500000 } = {}) {
       await sleep(1000 * Math.min(60, Number(res.headers.get('retry-after')) || 30));
       continue;
     }
+    if (res.status === 404 && job) throw Object.assign(new HeliosError('Aegis lost that answer'), { status: 404 });
     if (res.status === 404) throw new HeliosError('Aegis doesn\'t know that key (or it was changed). Ask for a new one, then: helios aegis');
-    if (!res.ok) throw new HeliosError(data.error || 'Aegis said ' + res.status);
+    if (!res.ok) throw Object.assign(new HeliosError(data.error || 'Aegis said ' + res.status), { status: res.status });
     return data;
   }
 }
@@ -121,11 +122,40 @@ async function aegisRun(cfg, input, { onWait, timeout = 600000 } = {}) {
   return out;
 }
 
-/** Phaethon-Aegis (or Phaethon-Code-Aegis): the reply message. */
-async function aegisChat(cfg, messages, { tools, model = 'phaethon-aegis', most = 4096, onWait } = {}) {
+/**
+ * Phaethon-Aegis (or Phaethon-Code-Aegis): the reply message.
+ * Kimi K3 only runs while it's answering, so the gateway may hand back a job (202) instead of the answer: this checks
+ * it until it's done. A job that failed or got lost is asked again from the start, once. quick: false asks for Kimi K3
+ * itself, never the quick stand-in.
+ */
+async function aegisChat(cfg, messages, { tools, model = 'phaethon-aegis', most = 4096, onWait, quick, timeout = 1500000 } = {}) {
   const body = { model, messages, max_tokens: most };
   if (tools && tools.length) Object.assign(body, { tools, tool_choice: 'auto' });
-  const d = await aegis(cfg, 'POST', 'chat/completions', body, { onWait });
+  if (quick === false) body.quick = false;
+  const start = Date.now();
+  let again = 1, d;
+  for (;;) {
+    try {
+      d = await aegis(cfg, 'POST', 'chat/completions', body, { onWait });
+      while (d && d.object === 'chat.completion.job' && d.poll) {
+        if (Date.now() - start > timeout) {
+          throw new HeliosError('Kimi K3 still hasn\'t answered after ' + Math.round((Date.now() - start) / 60000) + ' minutes. Try again later.');
+        }
+        if (onWait) onWait(d.warming ? 'waking' : 'working', Date.now() - start);
+        await sleep(1000 * Math.min(30, Math.max(1, Number(d.retry) || 10)));
+        d = await aegis(cfg, 'GET', String(d.poll).replace(/^.*\/aegis\/v1\//, ''), undefined, { onWait, job: true });
+      }
+      break;
+    } catch (e) {
+      if (again > 0 && (e.status === 502 || e.status === 404) && Date.now() - start < timeout) {
+        again--;
+        if (onWait) onWait('again', Date.now() - start);
+        continue;
+      }
+      throw e;
+    }
+  }
+  if (d.served_by && onWait) onWait('quick', d.served_by);
   const msg = (d.choices && d.choices[0] && d.choices[0].message) || {};
   msg.content = String(msg.content || '').replace(/<think>[\s\S]*?<\/think>\s*/g, '').trim();
   return msg;

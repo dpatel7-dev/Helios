@@ -107,8 +107,9 @@ If you were given an Aegis key:
 1. `helios aegis`, then paste the key (nothing shows while you paste, which is normal).
 2. `helios --line aegis`, and talk.
 
-The first answer after a quiet spell can take 10-20 minutes while the model wakes up. After that, answers come
-straight away.
+Kimi K3 (Phaethon-Aegis) only runs while it's answering, so the first answer after a quiet spell takes a few minutes
+while it wakes up. Helios waits and checks by itself, and tells you. If a quick stand-in model is set up, it answers
+straight away instead (Helios says which model answered). If an answer fails, Helios asks once more by itself.
 
 ## Your files
 
