@@ -15,7 +15,9 @@ const VERSION = require('../package.json').version;
 const HELP = `
   ${L.bold('helios')}                                talk to Helios (Phaethon-Nyx, using every other model as it needs)
   ${L.bold('helios')} "a question"                   one answer
-  ${L.bold('helios setup')}                          your RunPod API key and endpoints, once
+  ${L.bold('helios app')}                            the Helios app, in your browser (your files and connectors too)
+  ${L.bold('helios login')}                          paste a free Helios key from the website (no RunPod of your own needed)
+  ${L.bold('helios setup')}                          or: your own RunPod API key and endpoints, once
   ${L.bold('helios models')}                         every model of every line, and what your endpoint has
   ${L.bold('helios wake')} [--line aegis] [--hold 300]  peachytime: wake the models now, so they're ready when you ask
 
@@ -46,7 +48,7 @@ const HELP = `
 `;
 
 // ── the command line ────────────────────────────────────────────────────────────────────────────────────
-const VALUED = ['hold', 'line', 'seed', 'fleet', 'table', 'at', 'add', 'late', 'like', 'made-up', 'wind', 'header'];
+const VALUED = ['hold', 'line', 'seed', 'fleet', 'table', 'at', 'add', 'late', 'like', 'made-up', 'wind', 'header', 'port'];
 
 function parse(argv) {
   const o = { _: [], late: [] };
@@ -246,6 +248,49 @@ async function setup() {
   return 0;
 }
 
+// ── a Helios key, and the app ───────────────────────────────────────────────────────────────────────────
+async function login() {
+  const cfg = config.load();
+  console.log(L.header('a Helios key: the website\'s models, free, with no RunPod of your own'));
+  console.log(L.dim('  Get one at ' + cfg.site + '/helios/key (sign in with your email, then Make a key).'));
+  console.log(L.dim('  It\'s kept in ' + config.file() + ', readable by you only. Nothing shows while you paste.\n'));
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const key = (await ask(rl, '  Helios key ' + L.dim('[' + config.masked(cfg.helios) + ']') + ': ', { hidden: true })) || cfg.helios;
+    if (!config.HELIOS_KEY.test(key || '')) { console.log(L.fg('#ff7a7a', '  That isn\'t a Helios key (hel_…, 56 characters).')); return 1; }
+    const d = await api.aegis(api.viaKey({ ...cfg, helios: key }), 'GET', 'me', undefined, { wait: 0 });
+    config.save({ helios: key });
+    console.log('\n  ' + L.fg('#8fd16a', 'You\'re in' + (d.who && d.who.shown ? ', ' + d.who.shown : '') + '.') + L.dim('  ' + d.today + ' of ' + d.per_day + ' requests used today.'));
+    console.log('  Now: ' + L.bold('helios') + L.dim(' to talk here, or ') + L.bold('helios app') + L.dim(' for the app.') + '\n');
+    return 0;
+  } finally { rl.close(); }
+}
+
+/** Open a link in the computer's browser (nothing needs installing, and nothing needs a password). */
+function openBrowser(url) {
+  const { spawn } = require('child_process');
+  const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url.replace(/&/g, '^&')]] : ['xdg-open', [url]];
+  try { const p = spawn(cmd, args, { stdio: 'ignore', detached: true }); p.on('error', () => {}); p.unref(); return true; } catch { return false; }
+}
+
+async function app(o) {
+  const server = require('./server').create({ root: process.cwd() });
+  const port = await server.listen(Number(o.port) || 4747);
+  const link = server.link();
+  console.log(L.header('the Helios app'));
+  console.log('  ' + (o['no-open'] ? 'Open this in your browser:' : 'Opening it in your browser. If it doesn\'t open, use this link (it works once):'));
+  console.log('  ' + L.bold(link));
+  console.log(L.dim('\n  It reads .csv files in ' + process.cwd() + ' (and below) when you or the model name them.'));
+  console.log(L.dim('  Keep this window open while you use it. Ctrl+C stops it. Port ' + port + ', this computer only.\n'));
+  if (!o['no-open']) openBrowser(link);
+  await new Promise((resolve) => {
+    const stop = () => { server.close(); resolve(); };
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+  });
+  return 0;
+}
+
 // ── Aegis and connectors ────────────────────────────────────────────────────────────────────────────────
 async function aegisSetup() {
   const cfg = config.load();
@@ -349,7 +394,8 @@ async function once(cfg, o, text) {
 
 /** peachytime as a session opens: wake the models it'll use, and say so once. Never holds anything up. */
 function peachy(cfg, line, hold = 180) {
-  const done = line === 'aegis' ? api.aegisWake(cfg, 'all', hold) : api.wake(cfg, ['hyperion', 'phaethon'], hold);
+  const byKey = line === 'nyx' && !cfg.endpoints.phaethon && cfg.helios;
+  const done = line === 'aegis' ? api.aegisWake(cfg, 'all', hold) : byKey ? api.aegisWake(api.viaKey(cfg), 'all', hold) : api.wake(cfg, ['hyperion', 'phaethon'], hold);
   return done.then((r) => {
     const waking = Object.values(r).some((v) => v === 'waking' || v === 'woken' || (v && (v.state === 'woken' || v.state === 'waking')));
     if (waking) console.log(L.dim('  (peachytime: ' + (line === 'aegis' ? 'Kimi K3' : 'the models') + ' are waking up while you type)'));
@@ -359,9 +405,9 @@ function peachy(cfg, line, hold = 180) {
 
 async function talk(cfg, o) {
   let line = o.line || cfg.line, think = !!o.think;
-  const ready = line === 'aegis' ? !!cfg.aegis : !!cfg.endpoints.phaethon;
+  const ready = line === 'aegis' ? !!cfg.aegis : !!cfg.endpoints.phaethon || (line === 'nyx' && !!cfg.helios);
   console.log(L.header(ready ? 'Ask anything. /help for the commands, /quit to leave.' + (line === 'aegis' ? '  (Aegis)' : '')
-    : 'Not set up yet: run helios setup (or call a model: helios --help)'));
+    : 'Not set up yet: helios login (a free key from the website), or helios setup (your own RunPod)'));
   if (!ready) return 1;
   peachy(cfg, line);                                    // (no waiting: the models load while you type)
   const connectors = await connectorsFor(line);
@@ -412,6 +458,8 @@ async function main(argv) {
   try {
     if (first === 'setup') return await setup();
     if (first === 'aegis') return await aegisSetup();
+    if (first === 'login') return await login();
+    if (first === 'app') return await app(o);
     if (first === 'mcp') return await mcpCommand(o);
     if (first === 'wake') {
       const line = o.line || cfg.line, hold = Math.max(0, Math.min(Number(o.hold || 180), 900));

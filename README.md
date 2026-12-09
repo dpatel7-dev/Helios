@@ -35,6 +35,25 @@ Serverless: they only run (and only cost) while you're asking something. hyperio
 `helios --line primal hermes home`, `helios --line primal orion plan jobs.csv people.csv`,
 `helios --line primal kepler trade prices.csv`, `helios --line primal sim storm`.
 
+## The app
+
+Helios is an app too, the same one in two places:
+
+- **In your browser, nothing to install:** <https://djp7.pythonanywhere.com/helios/app/>. Sign in with your email
+  (it sends you a 6-digit code). Attach .csv files and the models read them.
+- **On your computer:** `helios app` opens it in your browser, run by your computer: the models can read .csv files
+  from the folder you started it in, and use your connectors (anything that would change something asks you first).
+
+Both have the same things: pick a model on the orbit above the message box (or **Alt 1–9**; **⌘K** or **Ctrl K**
+for every model, chat and action), watch each tool call as it happens and open it to see what was asked and what came
+back, and switch between **Personal** and **Enterprise** (with an enterprise key from your company). The keyboard
+does everything (**⌘/** or **Ctrl /** lists it), and there are no function keys to find.
+
+**A free key** for the app on your computer and for `helios` in Terminal: <https://djp7.pythonanywhere.com/helios/key>.
+Sign in with your email, press **Make a key**, then `helios login` and paste it. You get 100 requests a day on the
+website's Nyx models, with no RunPod of your own. The key is shown once; the website keeps only a hash of it, and
+only a hash of your address.
+
 ## Install
 
 On a Mac or Linux, in Terminal:
@@ -50,11 +69,16 @@ private copy (nothing outside your home folder changes, no password).
 
 ## Step by step
 
-1. **Set it up once:**
+1. **Set it up once,** one of two ways:
+   ```
+   helios login
+   ```
+   pastes a free key from the website (above): the easy way. Or, to use your own RunPod endpoints with no daily
+   limit:
    ```
    helios setup
    ```
-   It asks for your **RunPod API key** (runpod.io → Settings → API Keys; nothing shows while you paste it,
+   which asks for your **RunPod API key** (runpod.io → Settings → API Keys; nothing shows while you paste it,
    which is normal) and your three endpoint IDs (each endpoint's page on RunPod shows its ID, like
    `abc123xyz`; a whole RunPod address works too). Press Enter to skip one. Then it checks each one answers.
    Everything is kept in `~/.helios/config.json`, readable by you only.
@@ -128,6 +152,7 @@ for 50 requests at once. To use Helios from a server without the settings file, 
 ## The files
 
 - `bin/helios.js`, `src/cli.js`: the command and the conversation
+- `app/`: the app (the same files the website serves at /helios/app), and `src/server.js`: `helios app`
 - `src/agent.js`: Phaethon-Nyx with its tools, run on your hyperion endpoint
 - `src/models.js`: calling one model, and showing its answer
 - `src/api.js`: RunPod (and the website's demos); `src/config.js`: your settings; `src/files.js`: your files

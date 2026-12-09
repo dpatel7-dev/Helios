@@ -1,0 +1,1167 @@
+'use strict';
+// Helios, the app. The same page runs in two places:
+//   - on the website (/helios/app): you sign in with your email; files are the .csv files you attach.
+//   - on your computer (`helios app`): your own settings; files come from the folder you started it in, and your
+//     connectors (MCP servers) are tools too, asking you before anything that changes something.
+// Either way it talks to /helios/v1/ (the website's gateway, or Helios on your computer standing in for it), and the
+// agent loop is the one the terminal Helios uses: Phaethon answers, calling Kepler, Hermes and Orion as tools.
+
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const HOST = document.documentElement.dataset.host === 'desktop' ? 'desktop' : 'web';
+  const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const MOD = MAC ? '⌘' : 'Ctrl';
+  const ALT = MAC ? '⌥' : 'Alt';
+  const FILE_ARGS = { look: ['table'], calc: ['table'], plan_deliveries: ['stops'], plan_jobs: ['jobs', 'people', 'add'], portfolio: ['prices'] };
+  const FOCUS = {
+    Kepler: { hue: 'var(--m-kepler)', about: 'Exact sums, questions about tables of numbers, and trading.' },
+    Hermes: { hue: 'var(--m-hermes)', about: 'Heating, batteries, charging cars, robots, buildings: it runs them.' },
+    Orion: { hue: 'var(--m-orion)', about: 'Plans a crew\'s day of jobs, and delivery routes.' },
+  };
+  const STARTERS = [
+    { focus: 'Orion', text: 'Plan tomorrow for a crew of four: twelve repair jobs across town, the urgent ones first.' },
+    { focus: 'Kepler', text: 'Dinner was $184.50 plus an 18% tip, split five ways. How much each?' },
+    { focus: 'Hermes', text: 'Keep a house warm through a winter night as cheaply as it can.' },
+    { code: true, text: 'Write a Python function that checks whether a sentence is a palindrome, ignoring spaces.' },
+    { text: 'Explain how a heat pump works in three sentences.' },
+  ];
+  const SYSTEM_CODE = 'You are Phaethon Code, a careful programmer. Answer with working code and a short explanation.';
+  const SYSTEM_PLAIN = 'You are Phaethon. Keep answers short unless asked for more.';
+  const MOST_FILE = 4 * 1024 * 1024;
+
+  const S = {
+    me: null, profile: 'personal', models: [], planet: null, chats: [], cur: null, think: false,
+    busy: null, waiting: null, kit: {}, conn: null, open: new Map(), asking: new Map(), states: {}, files: {}, pal: { items: [], sel: 0 },
+  };
+
+  // ── little helpers ─────────────────────────────────────────────────────────────────────────────────────
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = v;
+      else if (k === 'html') el.innerHTML = v;                       // (only ever Markdown from md.js, which escapes first)
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (k === 'style') for (const [p, x] of Object.entries(v)) el.style.setProperty(p, x);
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    return el;
+  }
+  const svg = (d, extra = '') => { const s = h('span'); s.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true">' + d + extra + '</svg>'; return s.firstChild; };
+  const ICON = {
+    chev: '<path d="M8 5l5 5-5 5"/>', ok: '<path d="M4.5 10.5l3.5 3.5 7.5-8"/>', bad: '<circle cx="10" cy="10" r="7"/><path d="M10 6.5v4.5M10 13.6v.1"/>',
+    ask: '<circle cx="10" cy="10" r="7"/><path d="M10 9.5v4M10 6.6v.1"/>', x: '<path d="M6 6l8 8M14 6l-8 8"/>', stop: '<rect x="6" y="6" width="8" height="8" rx="1.5" fill="currentColor" stroke="none"/>',
+    send: '<path d="M10 15V5M5.5 9.5L10 5l4.5 4.5"/>', file: '<path d="M6 3h5l4 4v10H6z"/><path d="M11 3v4h4"/>', paused: '<path d="M8 6v8M12 6v8"/>',
+  };
+  const sleep = (ms, signal) => new Promise((res, rej) => {
+    if (signal && signal.aborted) return rej(abortError());
+    const t = setTimeout(res, ms);
+    if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(abortError()); }, { once: true });
+  });
+  const abortError = () => Object.assign(new Error('Stopped.'), { name: 'AbortError' });
+  class Oops extends Error { constructor(m, more) { super(m); Object.assign(this, more || {}); } }
+  const kb = (n) => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+  const prefs = (() => { try { return JSON.parse(localStorage.getItem('helios.prefs') || '{}'); } catch { return {}; } })();
+  const savePrefs = () => { try { localStorage.setItem('helios.prefs', JSON.stringify(prefs)); } catch { /* private mode */ } };
+
+  function hueOf(id) {
+    id = String(id || '');
+    if (/code/.test(id)) return 'var(--m-code)';
+    if (/phaethon/.test(id)) return 'var(--m-phaethon)';
+    if (/hyperion|kepler|hermes|orion/.test(id)) return 'var(--m-hyperion)';
+    return 'var(--ink-3)';
+  }
+  const lineName = (line) => String(line || '').replace(/(^|-)(\w)/g, (_, a, b) => a + b.toUpperCase()).replace('-Lts', '-LTS');
+
+  function owner(tool) {
+    const t = String(tool || '');
+    if (t.includes('__')) { const [srv, ...rest] = t.split('__'); return { who: srv, what: rest.join('__'), hue: 'var(--m-tool)', conn: true }; }
+    if (/plan|route|deliver|crew|schedul|replan/.test(t)) return { who: 'Orion', what: t, hue: 'var(--m-orion)' };
+    if (/calc|ask|look|trade|portfolio|market|price|sum|money/.test(t)) return { who: 'Kepler', what: t, hue: 'var(--m-kepler)' };
+    if (/heat|home|batter|robot|sort|land|ev\b|ev_|charg|build|fly|pilot|hermes|control|fleet/.test(t)) return { who: 'Hermes', what: t, hue: 'var(--m-hermes)' };
+    if (/sim/.test(t)) return { who: 'Helios', what: t, hue: 'var(--sol)' };
+    return { who: 'Hyperion', what: t, hue: 'var(--m-hyperion)' };
+  }
+
+  // ── talking to /helios/v1 ──────────────────────────────────────────────────────────────────────────────────
+  const entKey = () => { try { return sessionStorage.getItem('helios.enterprise') || localStorage.getItem('helios.enterprise') || ''; } catch { return ''; } };
+
+  async function call(method, path, body, signal) {
+    const headers = { 'X-Helios': 'app', Accept: 'application/json' };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (HOST === 'web' && S.profile === 'enterprise' && path.startsWith('/helios/v1/') && entKey()) headers.Authorization = 'Bearer ' + entKey();
+    if (HOST === 'desktop') headers['X-Helios-Profile'] = S.profile;
+    let res;
+    try {
+      res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin', signal, cache: 'no-store' });
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      throw new Oops(HOST === 'web' ? 'Couldn\'t reach the website. Check your connection, then try again.' : 'Helios on this computer stopped. Start it again with: helios app');
+    }
+    let data = {};
+    try { data = JSON.parse((await res.text()) || '{}'); } catch { data = {}; }
+    return { status: res.status, data: data || {}, retry: Number(res.headers.get('retry-after')) || 0 };
+  }
+
+  function failure(r) {
+    const d = r.data || {};
+    if (r.status === 401 && d.signin && HOST === 'web') { showGate(); return new Oops('Sign in again to carry on.'); }
+    if (r.status === 404 && S.profile === 'enterprise' && HOST === 'web' && d.error === 'Not here.') return new Oops('That enterprise key wasn\'t accepted. Check it in Details.');
+    return new Oops(d.error || ({ 429: 'That\'s the limit for now.', 502: 'The model didn\'t answer. Try again.', 503: 'That model isn\'t available right now.' })[r.status]
+      || 'Something went wrong (' + r.status + ').');
+  }
+
+  /** One answer from a chat model, waiting while it wakes or works (and asking again once if it fails). */
+  async function ask(model, messages, tools, { signal, onWait }) {
+    const body = { model, messages, max_tokens: S.profile === 'enterprise' ? 4096 : 1500 };
+    if (tools.length) Object.assign(body, { tools, tool_choice: 'auto' });
+    if (S.think) body.chat_template_kwargs = { enable_thinking: true };
+    const start = Date.now();
+    let again = 1;
+    for (;;) {
+      let r = await call('POST', '/helios/v1/chat/completions', body, signal);
+      for (;;) {
+        if (r.status === 503 && r.data.warming && Date.now() - start < 25 * 60000) {
+          onWait('waking');
+          await sleep(1000 * Math.min(60, r.retry || r.data.retry || 30), signal);
+          r = await call('POST', '/helios/v1/chat/completions', body, signal);
+          continue;
+        }
+        if (r.status === 202 && r.data.id) {
+          onWait(r.data.warming ? 'waking' : 'working');
+          if (Date.now() - start > 25 * 60000) throw new Oops('The model still hadn\'t answered after 25 minutes. Try again later.');
+          await sleep(1000 * Math.min(30, Math.max(2, Number(r.data.retry) || 5)), signal);
+          r = await call('GET', '/helios/v1/chat/jobs/' + encodeURIComponent(r.data.id), undefined, signal);
+          continue;
+        }
+        break;
+      }
+      if (r.status === 200) {
+        const msg = (r.data.choices && r.data.choices[0] && r.data.choices[0].message) || {};
+        msg.content = String(msg.content || '').replace(/<think>[\s\S]*?<\/think>\s*/g, '').trim();
+        return { msg, servedBy: r.data.served_by || '' };
+      }
+      if ((r.status === 502 || (r.status === 404 && !(S.profile === 'enterprise' && r.data.error === 'Not here.'))) && again-- > 0) { onWait('again'); continue; }
+      throw failure(r);
+    }
+  }
+
+  /** A job on Kepler, Hermes and Orion ({do: ...}): its output, once it's done. */
+  async function run(input, { signal, onWait }) {
+    const start = Date.now();
+    let r = await call('POST', '/helios/v1/run', { input }, signal);
+    for (;;) {
+      if (r.status === 503 && r.data.warming && Date.now() - start < 20 * 60000) {
+        onWait('waking');
+        await sleep(1000 * Math.min(60, r.retry || 30), signal);
+        r = await call('POST', '/helios/v1/run', { input }, signal);
+        continue;
+      }
+      if ((r.status === 200 || r.status === 202) && ['IN_QUEUE', 'IN_PROGRESS'].includes(r.data.status) && r.data.id) {
+        onWait(r.data.status === 'IN_QUEUE' ? 'waking' : 'working');
+        if (Date.now() - start > 20 * 60000) throw new Oops('It took too long (over 20 minutes).');
+        await sleep(Math.min(5000, 800 + (Date.now() - start) / 10), signal);
+        r = await call('GET', '/helios/v1/status/' + encodeURIComponent(r.data.id), undefined, signal);
+        continue;
+      }
+      break;
+    }
+    if (r.status !== 200) throw failure(r);
+    if (r.data.status && r.data.status !== 'COMPLETED') throw new Oops('It stopped: ' + String(r.data.status).toLowerCase().replace('_', ' ') + (r.data.error ? ' (' + String(r.data.error).slice(0, 200) + ')' : ''));
+    const out = r.data.output !== undefined ? r.data.output : r.data;
+    if (out && out.error) throw new Oops(out.error);
+    return out;
+  }
+
+  async function kitFor(runModel, signal, onWait) {
+    const k = S.profile + '|' + runModel.line;
+    if (!S.kit[k]) S.kit[k] = await run({ do: 'tools', line: runModel.line }, { signal, onWait });
+    return S.kit[k];
+  }
+
+  async function connectors() {
+    if (HOST !== 'desktop') return null;
+    if (!S.conn) {
+      const r = await call('GET', '/helios/local/connectors');
+      S.conn = r.status === 200 ? r.data : { tools: [], info: {}, servers: [], problems: [r.data.error || 'couldn\'t start them'] };
+    }
+    return S.conn;
+  }
+
+  // ── the agent: Phaethon answers, and calls the other models (and your connectors) as it needs them ──────────
+  function attachedFor(chat) { return S.files[chat.id] || []; }
+
+  function findFile(chat, name) {
+    const want = String(name || '').trim().toLowerCase();
+    const base = want.split('/').pop();
+    return attachedFor(chat).find((f) => f.name.toLowerCase() === want) || attachedFor(chat).find((f) => f.name.toLowerCase() === base);
+  }
+
+  async function useTool(chat, call_, args, line, signal, onWait) {
+    const name = call_.function.name;
+    if (S.conn && S.conn.info && S.conn.info[name]) return connectorTool(call_, args, signal);
+    if (HOST === 'desktop') {
+      const attached = {};
+      for (const f of attachedFor(chat)) attached[f.name] = f.text;
+      const r = await call('POST', '/helios/local/tool', { name, args, line, attached }, signal);
+      if (r.status !== 200) return 'error: ' + (r.data.error || 'it didn\'t run');
+      return String(r.data.text);
+    }
+    const files = {};
+    const a = { ...args };
+    for (const k of FILE_ARGS[name] || []) {
+      if (a[k] === undefined || a[k] === null || a[k] === '') continue;
+      const many = Array.isArray(a[k]);
+      const got = [];
+      for (const n of many ? a[k] : [a[k]]) {
+        const f = findFile(chat, n);
+        if (!f) {
+          const have = attachedFor(chat).map((x) => x.name);
+          return 'error: there\'s no file called ' + n + ' attached' + (have.length ? ' (attached: ' + have.join(', ') + ')' : '; ask the person to attach it');
+        }
+        files[f.name] = f.text;
+        got.push(f.name);
+      }
+      a[k] = many ? got : got[0];
+    }
+    try {
+      const out = await run({ do: 'tool', line, name, args: a, files }, { signal, onWait });
+      return out && out.text !== undefined ? String(out.text) : JSON.stringify(out);
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      return 'error: ' + e.message;
+    }
+  }
+
+  async function connectorTool(call_, args, signal) {
+    const name = call_.function.name;
+    const info = S.conn.info[name];
+    let approved = false, always = false;
+    if (!info.readOnly && !info.allowed) {
+      const said = await new Promise((resolve) => { S.asking.set(call_.id, resolve); draw(); });
+      S.asking.delete(call_.id);
+      draw();
+      if (said === 'no') return 'the person said no: not done';
+      approved = true;
+      always = said === 'always';
+      if (always) info.allowed = true;
+    }
+    const r = await call('POST', '/helios/local/connectors/call', { name, args, approved, always }, signal);
+    return r.status === 200 ? String(r.data.text) : 'error: ' + (r.data.error || 'it didn\'t run');
+  }
+
+  const apiMessages = (hist) => hist.filter((m) => m.role !== 'x-note').map((m) => {
+    const o = { role: m.role, content: m.content == null ? '' : m.content };
+    if (m.tool_calls) o.tool_calls = m.tool_calls;
+    if (m.tool_call_id) Object.assign(o, { tool_call_id: m.tool_call_id, name: m.name });
+    return o;
+  });
+
+  async function turn(text) {
+    const chat = current(true);
+    const p = planet();
+    if (!p) { toast('No model to talk to yet: see Details.'); openPanel(true); return; }
+    const files = attachedFor(chat).filter((f) => f.fresh);
+    files.forEach((f) => { f.fresh = false; });
+    const content = text + (files.length ? '\n\n(Files attached: ' + files.map((f) => f.name).join(', ') + ')' : '');
+    chat.history.push({ role: 'user', content, shown: text, files: files.map((f) => f.name), at: Date.now() });
+    if (!chat.title || chat.title === 'New chat') chat.title = text.replace(/\s+/g, ' ').slice(0, 60);
+    chat.model = p.model; chat.at = Date.now();
+    drawChips();
+    const ctrl = new AbortController();
+    S.busy = ctrl;
+    setBusy(true);
+    const model = S.models.find((m) => m.id === p.model) || { id: p.model, name: p.name };
+    const runModel = S.models.find((m) => m.kind === 'run');
+    const onWait = (state) => {
+      const who = state === 'kit' ? 'Kepler, Hermes and Orion' : model.name;
+      S.waiting = Object.assign(S.waiting || { since: Date.now() }, {
+        text: state === 'waking' ? who + ' is waking up. The first answer after a quiet spell takes a few minutes.'
+          : state === 'again' ? 'That didn\'t work. Asking ' + model.name + ' again.' : who + ' is working on it.', hue: hueOf(model.id) });
+      window.Space && Space.mood(state === 'waking' ? 'waking' : 'working');
+      drawWait();
+    };
+    S.waiting = { since: Date.now(), text: model.name + ' is reading.', hue: hueOf(model.id) };
+    draw(true);
+    save();
+    try {
+      let kit = null;
+      if (runModel && !p.code) {
+        try { kit = await kitFor(runModel, ctrl.signal, (s) => onWait(s === 'waking' ? 'waking' : 'kit')); } catch (e) { if (e.name === 'AbortError') throw e; kit = null; }
+      }
+      const conn = await connectors();
+      let tools = [...((kit && kit.tools) || []), ...((conn && conn.tools) || [])];
+      let system = kit ? kit.system : p.code ? SYSTEM_CODE : SYSTEM_PLAIN;
+      if (p.focus && kit) {
+        tools = tools.filter((t) => owner(t.function.name).who === p.focus || owner(t.function.name).conn);
+        system += '\n\nThe person chose ' + p.focus + ' for this: use ' + p.focus + '\'s tools to answer.';
+      }
+      const rounds = S.profile === 'enterprise' ? 24 : 8;
+      let done = false;
+      for (let round = 0; round < rounds && !done; round++) {
+        S.waiting = { since: S.waiting ? S.waiting.since : Date.now(), text: model.name + ' is thinking.', hue: hueOf(model.id) };
+        window.Space && Space.mood('working');
+        drawWait();
+        const { msg, servedBy } = await ask(model.id, [{ role: 'system', content: system }, ...apiMessages(chat.history)], tools, { signal: ctrl.signal, onWait });
+        const calls = msg.tool_calls || [];
+        chat.history.push(calls.length ? { role: 'assistant', content: msg.content || '', tool_calls: calls, model: model.id }
+          : { role: 'assistant', content: msg.content, model: model.id, served: servedBy });
+        draw(true);
+        if (!calls.length) { done = true; break; }
+        for (const c of calls) {
+          let args = {};
+          let bad = false;
+          try { args = typeof c.function.arguments === 'string' ? JSON.parse(c.function.arguments || '{}') : (c.function.arguments || {}); } catch { bad = true; }
+          S.running = c.id;
+          S.waiting = null;
+          draw(true);
+          const answer = bad ? 'error: the arguments weren\'t valid JSON; try again' : await useTool(chat, c, args, (runModel && runModel.line) || 'nyx', ctrl.signal, (s) => onWait(s === 'waking' ? 'waking' : 'kit'));
+          chat.history.push({ role: 'tool', tool_call_id: c.id, name: c.function.name, content: answer });
+          S.running = null;
+          draw(true);
+          save();
+        }
+      }
+      if (!done) chat.history.push({ role: 'x-note', kind: 'error', content: model.name + ' kept using tools without answering. Try asking more simply.' });
+    } catch (e) {
+      chat.history.push(e.name === 'AbortError' ? { role: 'x-note', kind: 'stopped', content: 'Stopped.' } : { role: 'x-note', kind: 'error', content: e.message, again: true });
+    } finally {
+      S.busy = null; S.waiting = null; S.running = null;
+      for (const resolve of S.asking.values()) resolve('no');
+      S.asking.clear();
+      window.Space && Space.mood('idle');
+      setBusy(false);
+      chat.at = Date.now();
+      save();
+      draw(true);
+      refreshUsage();
+    }
+  }
+
+  function stop() { if (S.busy) S.busy.abort(); }
+
+  // ── chats ──────────────────────────────────────────────────────────────────────────────────────────────────
+  const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+  function current(make) {
+    let c = S.chats.find((x) => x.id === S.cur);
+    if (!c && make) {
+      c = { id: newId(), title: 'New chat', at: Date.now(), model: S.planet && planet() ? planet().model : null, history: [] };
+      S.chats.unshift(c);
+      S.cur = c.id;
+    }
+    return c;
+  }
+
+  async function loadChats() {
+    let list = [];
+    if (HOST === 'desktop') {
+      const r = await call('GET', '/helios/local/chats?profile=' + S.profile);
+      list = r.status === 200 ? r.data.chats || [] : [];
+    } else {
+      try { list = JSON.parse(localStorage.getItem('helios.chats.' + S.profile) || '[]'); } catch { list = []; }
+    }
+    S.chats = Array.isArray(list) ? list.filter((c) => c && c.id && Array.isArray(c.history)) : [];
+    S.cur = null;
+  }
+
+  let saving = null;
+  function save() {
+    clearTimeout(saving);
+    saving = setTimeout(async () => {
+      const keep = S.chats.filter((c) => c.history.length).slice(0, 150);
+      if (HOST === 'desktop') { await call('PUT', '/helios/local/chats?profile=' + S.profile, { chats: keep }); return; }
+      let text = JSON.stringify(keep);
+      while (text.length > 3500000 && keep.length > 1) { keep.pop(); text = JSON.stringify(keep); }
+      try { localStorage.setItem('helios.chats.' + S.profile, text); } catch { /* full: the newest stay in memory */ }
+    }, 250);
+    drawRail();
+  }
+
+  function openChat(id) {
+    if (S.busy) stop();
+    S.cur = id;
+    const c = current();
+    if (c && c.model) {
+      const p = planets().find((x) => x.model === c.model && !x.focus);
+      if (p) S.planet = p.key;
+    }
+    S.open.clear();
+    draw(true);
+    drawOrbit();
+    closeRailIfOverlay();
+    $('input').focus();
+  }
+
+  function newChat() {
+    if (S.busy) stop();
+    S.cur = null;
+    draw(true);
+    closeRailIfOverlay();
+    $('input').focus();
+  }
+
+  function deleteChat(id) {
+    S.chats = S.chats.filter((c) => c.id !== id);
+    delete S.files[id];
+    if (S.cur === id) S.cur = null;
+    save();
+    draw(true);
+  }
+
+  // ── models: the orbit ──────────────────────────────────────────────────────────────────────────────────────
+  function planets() {
+    const out = [];
+    const runModel = S.models.find((m) => m.kind === 'run');
+    const line = runModel ? lineName(runModel.line) : '';
+    const chats = S.models.filter((m) => m.kind === 'chat');
+    for (const m of chats.filter((x) => !/code/.test(x.id))) {
+      out.push({ key: m.id, model: m.id, name: m.name, hue: hueOf(m.id), about: m.about || 'Talks, and uses the other models as tools.' });
+      if (runModel) for (const f of Object.keys(FOCUS)) out.push({ key: m.id + '@' + f.toLowerCase(), model: m.id, focus: f, name: f + (line ? '-' + line : ''), hue: FOCUS[f].hue, about: FOCUS[f].about });
+    }
+    for (const m of chats.filter((x) => /code/.test(x.id))) out.push({ key: m.id, model: m.id, code: true, name: m.name, hue: hueOf(m.id), about: m.about || 'The coder.' });
+    return out;
+  }
+  const planet = () => planets().find((p) => p.key === S.planet) || planets()[0] || null;
+
+  function choose(key) {
+    if (!planets().some((p) => p.key === key)) return;
+    S.planet = key;
+    prefs['planet.' + S.profile] = key;
+    savePrefs();
+    drawOrbit();
+    if (!current() || !current().history.length) drawEmpty();
+    $('input').placeholder = 'Ask ' + planet().name + (planet().focus ? ' (through ' + (S.models.find((m) => m.id === planet().model) || {}).name + ')' : '');
+  }
+
+  function drawOrbit() {
+    const ps = planets();
+    const box = h('div', { class: 'orbit-in' });
+    $('orbit').replaceChildren(box);
+    if (!ps.some((p) => p.key === S.planet)) S.planet = ps[0] ? ps[0].key : null;
+    ps.forEach((p, i) => {
+      const t = ps.length > 1 ? i / (ps.length - 1) : 0.5;
+      const b = h('button', { class: 'planet', role: 'radio', 'aria-checked': String(p.key === S.planet), title: p.name + ': ' + p.about + (i < 9 ? '  (' + ALT + ' ' + (i + 1) + ')' : ''),
+        style: { '--hue': p.hue, '--y': (-Math.sin(t * Math.PI) * 14).toFixed(1) + 'px' }, onclick: () => choose(p.key) }, h('i'), h('span', { text: p.name }));
+      box.append(b);
+    });
+    if (planet()) $('input').placeholder = 'Ask ' + planet().name;
+  }
+
+  // ── drawing the chat ───────────────────────────────────────────────────────────────────────────────────────
+  function nearBottom() { const s = $('scroll'); return s.scrollHeight - s.scrollTop - s.clientHeight < 140; }
+  function toBottom() { const s = $('scroll'); s.scrollTop = s.scrollHeight; }
+
+  function draw(stick) {
+    const keep = stick || nearBottom();
+    const chat = current();
+    $('chat-title').textContent = chat && chat.history.length ? chat.title : 'New chat';
+    const box = $('transcript');
+    box.replaceChildren();
+    if (!chat || !chat.history.length) { drawEmpty(); drawRail(); return; }
+    $('empty').replaceChildren();
+    const results = {};
+    for (const m of chat.history) if (m.role === 'tool') results[m.tool_call_id] = m.content;
+    let trail = null, spoke = false, lastUser = -1;
+    chat.history.forEach((m, i) => { if (m.role === 'user') lastUser = i; });
+    chat.history.forEach((m, i) => {
+      if (m.role === 'user') {
+        trail = null; spoke = false;
+        box.append(h('div', { class: 'msg user' }, h('div', { class: 'say', text: m.shown != null ? m.shown : m.content }),
+          m.files && m.files.length ? h('div', { class: 'files' }, m.files.map((f) => h('span', { class: 'chip' }, svg(ICON.file), f))) : null));
+        return;
+      }
+      if (m.role === 'assistant') {
+        const live = S.busy && i > lastUser;
+        if (!spoke) {
+          const mm = S.models.find((x) => x.id === m.model);
+          box.append(h('div', { class: 'speaker', style: { '--hue': hueOf(m.model) } }, h('i'), h('b', { text: mm ? mm.name : m.model || 'Phaethon' })));
+          spoke = true;
+        }
+        if (m.content) { trail = null; box.append(prose(m.content)); }
+        if (m.tool_calls && m.tool_calls.length) {
+          if (!trail) { trail = makeTrail(i, live); box.append(trail.el); }
+          for (const c of m.tool_calls) trail.add(c, results[c.id], live);
+          trail.finish(live);
+        } else {
+          trail = null;
+          if (m.served && /quick/.test(m.served)) box.append(h('div', { class: 'note', text: 'Answered by ' + m.served + '.' }));
+        }
+        return;
+      }
+      if (m.role === 'x-note') {
+        trail = null;
+        const el = h('div', { class: m.kind === 'error' ? 'msg oops' : 'msg note', text: m.content });
+        if (m.again && i === chat.history.length - 1 && !S.busy) el.append(h('button', { class: 'btn-text', text: 'Try again', onclick: tryAgain }));
+        box.append(el);
+      }
+    });
+    if (S.waiting) box.append(waitRow());
+    if (keep) requestAnimationFrame(toBottom);
+    drawRail();
+  }
+
+  function prose(text) {
+    const el = h('div', { class: 'prose', html: window.MD.render(text) });
+    el.querySelectorAll('pre').forEach((pre) => {
+      const lang = pre.dataset.lang || 'code';
+      const copy = h('button', { text: 'Copy', onclick: () => { navigator.clipboard.writeText(pre.textContent).then(() => { copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1400); }); } });
+      const wrap = h('div', { class: 'code' }, h('div', { class: 'code-top' }, h('span', { text: lang }), copy));
+      pre.replaceWith(wrap);
+      wrap.append(pre);
+    });
+    return el;
+  }
+
+  function gist(args) {
+    const parts = [];
+    for (const [k, v] of Object.entries(args || {})) {
+      const s = typeof v === 'string' ? v : JSON.stringify(v);
+      parts.push(k + ' ' + (s.length > 40 ? s.slice(0, 38) + '…' : s));
+      if (parts.join(', ').length > 70) break;
+    }
+    return parts.join(', ');
+  }
+
+  function makeTrail(id, live) {
+    const key = 't' + id;
+    const steps = h('div', { class: 'steps' });
+    const head = h('button', { class: 'trail-head', 'aria-expanded': 'false' });
+    const el = h('div', { class: 'trail' }, head, h('div', { class: 'fold' }, h('div', {}, steps)));
+    const owners = [];
+    let count = 0, failed = 0;
+    head.addEventListener('click', () => { const o = !el.classList.contains('open'); S.open.set(key, o); el.classList.toggle('open', o); head.setAttribute('aria-expanded', String(o)); });
+    return {
+      el,
+      add(c, result, liveNow) {
+        count++;
+        let args = {};
+        try { args = typeof c.function.arguments === 'string' ? JSON.parse(c.function.arguments || '{}') : c.function.arguments || {}; } catch { args = { arguments: c.function.arguments }; }
+        const o = owner(c.function.name);
+        if (!owners.some((x) => x.who === o.who)) owners.push(o);
+        const asking = S.asking.has(c.id);
+        const running = result === undefined && liveNow && !asking;
+        const bad = result !== undefined && /^error:|^the person said no/.test(result);
+        if (bad) failed++;
+        const glyph = asking ? h('span', { class: 'glyph ask' }, svg(ICON.ask)) : running ? h('span', { class: 'glyph' }, h('span', { class: 'spin' }))
+          : result === undefined ? h('span', { class: 'glyph' }, svg(ICON.paused)) : h('span', { class: 'glyph ' + (bad ? 'bad' : 'ok') }, svg(bad ? ICON.bad : ICON.ok));
+        const sk = 's' + c.id;
+        const isOpen = S.open.has(sk) ? S.open.get(sk) : asking;
+        const sh = h('button', { class: 'step-head', 'aria-expanded': String(isOpen) }, glyph, h('span', { class: 'who', text: o.who }), h('span', { class: 'what', text: o.what }),
+          h('span', { class: 'gist', text: gist(args) }), svg(ICON.chev).cloneNode(true));
+        sh.lastChild.classList.add('chev');
+        const body = h('div', { class: 'step-body' });
+        if (asking) {
+          const resolve = S.asking.get(c.id);
+          const once = h('button', { class: 'btn btn-sol', text: 'Allow once', onclick: () => resolve('yes') });
+          body.append(h('div', { class: 'ask-line', text: (S.models.find((m) => m.id === planet().model) || {}).name + ' wants to use ' + o.who + ': ' + o.what + '. It can change things, so it\'s asking you first.' }),
+            h('h6', { text: 'What it would send' }), h('pre', { text: JSON.stringify(args, null, 2) }),
+            h('div', { class: 'ask-btns' }, once, h('button', { class: 'btn btn-ghost', text: 'Always allow ' + o.what, onclick: () => resolve('always') }),
+              h('button', { class: 'btn btn-ghost', text: 'Don\'t allow', onclick: () => resolve('no') })));
+          requestAnimationFrame(() => once.focus());
+        } else {
+          body.append(h('h6', { text: 'Asked' }), h('pre', { text: JSON.stringify(args, null, 2) }));
+          if (result !== undefined) body.append(h('h6', { text: 'Answer' }), h('pre', { text: result }));
+        }
+        const step = h('div', { class: 'step' + (isOpen ? ' open' : '') + (asking ? ' asking' : ''), style: { '--hue': o.hue } }, sh, h('div', { class: 'fold' }, h('div', {}, body)));
+        sh.addEventListener('click', () => { const v = !step.classList.contains('open'); S.open.set(sk, v); step.classList.toggle('open', v); sh.setAttribute('aria-expanded', String(v)); });
+        steps.append(step);
+        if (asking) { S.open.set(key, true); }
+      },
+      finish(liveNow) {
+        const names = owners.map((x) => x.who);
+        const who = names.length <= 1 ? names[0] || 'a tool' : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+        const label = liveNow ? 'Working with ' + who : 'Used ' + who + (count > 1 ? ', ' + count + ' steps' : '') + (failed ? ' (' + failed + ' didn\'t work)' : '');
+        head.replaceChildren(h('span', { class: 'hues' }, owners.map((x) => h('i', { style: { '--hue': x.hue } }))), h('span', { text: label }), svg(ICON.chev));
+        head.lastChild.classList.add('chev');
+        const o = S.open.has(key) ? S.open.get(key) : !!liveNow;
+        el.classList.toggle('open', o);
+        head.setAttribute('aria-expanded', String(o));
+      },
+    };
+  }
+
+  function waitRow() {
+    const w = S.waiting;
+    return h('div', { class: 'wait', id: 'wait', style: { '--hue': w.hue || 'var(--sol)' } }, h('span', { class: 'orbiter' }), h('span', { id: 'wait-text', text: w.text }),
+      h('span', { class: 'time', id: 'wait-time', text: clock(Date.now() - w.since) }));
+  }
+  function drawWait() {
+    const el = $('wait');
+    if (!S.waiting) { if (el) el.remove(); return; }
+    if (!el) { $('transcript').append(waitRow()); if (nearBottom()) toBottom(); return; }
+    el.style.setProperty('--hue', S.waiting.hue || 'var(--sol)');
+    $('wait-text').textContent = S.waiting.text;
+  }
+  const clock = (ms) => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  setInterval(() => { const t = $('wait-time'); if (t && S.waiting) t.textContent = clock(Date.now() - S.waiting.since); }, 1000);
+
+  function drawEmpty() {
+    const box = $('empty');
+    box.replaceChildren();
+    const p = planet();
+    if (!p) {
+      box.append(h('div', { class: 'empty-in' }, h('h1', { class: 'empty-name', text: S.profile === 'enterprise' ? 'Enterprise' : 'Helios' }),
+        h('p', { class: 'empty-about', text: setupNote() })));
+      return;
+    }
+    const list = STARTERS.filter((s) => (s.code ? planets().some((x) => x.code) : s.focus ? planets().some((x) => x.focus === s.focus) : true)).slice(0, 4);
+    const holder = h('div', { class: 'starters' });
+    list.forEach((s, i) => {
+      const t = list.length > 1 ? i / (list.length - 1) : 0.5;
+      const target = s.code ? planets().find((x) => x.code) : s.focus ? planets().find((x) => x.focus === s.focus) : planets().find((x) => !x.focus && !x.code);
+      holder.append(h('button', { class: 'starter', style: { '--hue': target.hue, '--x': ((Math.sin(t * Math.PI) - 0.6) * 70).toFixed(0) + 'px' },
+        onclick: () => { choose(target.key); $('input').value = s.text; autosize(); $('input').focus(); } },
+      h('i'), h('span', { text: s.text }), h('small', { text: 'Asks ' + target.name })));
+    });
+    box.append(h('div', { class: 'empty-in' }, h('h1', { class: 'empty-name', text: p.name }), h('p', { class: 'empty-about', text: p.about }), holder));
+  }
+
+  function setupNote() {
+    if (HOST === 'desktop' && S.profile === 'personal') return 'Give Helios a key from the website (Details, then Use a Helios key), or set up your own RunPod endpoints with: helios setup';
+    if (S.profile === 'enterprise') return 'Add your enterprise key in Details to use your company\'s models.';
+    return S.me && S.me.open === false ? 'The models aren\'t switched on yet on this website. Check back soon.' : 'No models yet.';
+  }
+
+  function drawRail() {
+    const nav = $('chats');
+    nav.replaceChildren();
+    const list = S.chats.filter((c) => c.history.length).sort((a, b) => b.at - a.at);
+    if (!list.length) { nav.append(h('p', { class: 'path-none', text: 'Your chats appear here, each marked with the model it used.' })); return; }
+    const day = 86400000, now = new Date(), start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const groups = [['Today', (c) => c.at >= start], ['Yesterday', (c) => c.at >= start - day], ['This week', (c) => c.at >= start - 6 * day], ['Earlier', () => true]];
+    const seen = new Set();
+    for (const [name, test] of groups) {
+      const these = list.filter((c) => !seen.has(c.id) && test(c));
+      if (!these.length) continue;
+      these.forEach((c) => seen.add(c.id));
+      nav.append(h('div', { class: 'path-group' }, h('div', { class: 'path-when', text: name }), these.map((c) =>
+        h('div', { class: 'trip' + (c.id === S.cur ? ' on' : ''), style: { '--hue': hueOf(c.model) } },
+          h('button', { class: 'trip-open', 'aria-current': c.id === S.cur ? 'page' : null, 'aria-label': c.title || 'New chat', onclick: () => openChat(c.id) }),
+          h('span', { class: 'dot' }, h('i')), h('span', { class: 't', text: c.title || 'New chat' }),
+          h('button', { class: 'x', title: 'Delete this chat', 'aria-label': 'Delete ' + (c.title || 'chat'), onclick: (e) => { e.stopPropagation(); deleteChat(c.id); } }, svg(ICON.x))))));
+    }
+  }
+
+  function tryAgain() {
+    const chat = current();
+    if (!chat || S.busy) return;
+    let i = chat.history.length - 1;
+    while (i >= 0 && chat.history[i].role !== 'user') i--;
+    if (i < 0) return;
+    const text = chat.history[i].shown != null ? chat.history[i].shown : chat.history[i].content;
+    chat.history.splice(i);
+    turn(text);
+  }
+
+  function editLast() {
+    const chat = current();
+    if (!chat || S.busy) return false;
+    let i = chat.history.length - 1;
+    while (i >= 0 && chat.history[i].role !== 'user') i--;
+    if (i < 0) return false;
+    $('input').value = chat.history[i].shown != null ? chat.history[i].shown : chat.history[i].content;
+    chat.history.splice(i);
+    save();
+    draw(true);
+    autosize();
+    return true;
+  }
+
+  // ── the composer ───────────────────────────────────────────────────────────────────────────────────────────
+  function autosize() { const t = $('input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + 'px'; syncSend(); }
+  function syncSend() {
+    const b = $('send');
+    if (S.busy) { b.classList.add('stop'); b.replaceChildren(svg(ICON.stop)); b.title = 'Stop (Esc)'; b.setAttribute('aria-label', 'Stop'); b.disabled = false; return; }
+    b.classList.remove('stop'); b.replaceChildren(svg(ICON.send)); b.title = 'Send (Enter)'; b.setAttribute('aria-label', 'Send');
+    b.disabled = !$('input').value.trim();
+  }
+  function setBusy() { syncSend(); $('status').textContent = S.busy ? (MAC ? 'Esc stops' : 'Esc stops') : remaining(); }
+  function send() {
+    if (S.busy) { stop(); return; }
+    const text = $('input').value.trim();
+    if (!text) return;
+    $('input').value = '';
+    autosize();
+    turn(text);
+  }
+
+  function drawChips() {
+    const chat = current();
+    const box = $('chips');
+    box.replaceChildren();
+    for (const f of chat ? attachedFor(chat).filter((x) => x.fresh) : []) {
+      box.append(h('span', { class: 'chip' }, svg(ICON.file), f.name, h('small', { text: kb(f.size) }),
+        h('button', { 'aria-label': 'Remove ' + f.name, onclick: () => { S.files[chat.id] = attachedFor(chat).filter((x) => x !== f); drawChips(); } }, svg(ICON.x))));
+    }
+  }
+
+  async function attach(fileList) {
+    const chat = current(true);
+    const list = S.files[chat.id] = attachedFor(chat);
+    for (const f of fileList) {
+      if (!/\.csv$/i.test(f.name)) { toast(f.name + ' isn\'t a .csv file: the models read tables as .csv.'); continue; }
+      if (f.size > MOST_FILE) { toast(f.name + ' is too big (at most 4 MB).'); continue; }
+      const text = await f.text();
+      const old = list.findIndex((x) => x.name === f.name);
+      if (old >= 0) list.splice(old, 1);
+      list.push({ name: f.name, text, size: f.size, fresh: true });
+    }
+    drawChips();
+    $('input').focus();
+  }
+
+  async function attachFromFolder(name) {
+    const r = await call('GET', '/helios/local/files/read?name=' + encodeURIComponent(name));
+    if (r.status !== 200) { toast(r.data.error || 'Couldn\'t read ' + name); return; }
+    const chat = current(true);
+    const list = S.files[chat.id] = attachedFor(chat).filter((x) => x.name !== r.data.name);
+    list.push({ name: r.data.name, text: r.data.text, size: r.data.text.length, fresh: true });
+    drawChips();
+  }
+
+  // ── who you are, use, and the details panel ────────────────────────────────────────────────────────────────
+  function remaining() {
+    const me = S.me || {};
+    if (me.per_day == null || me.today == null) return '';
+    return Math.max(0, me.per_day - me.today) + ' of ' + me.per_day + ' left today';
+  }
+
+  async function refreshUsage() {
+    if (S.profile === 'enterprise') {
+      const r = await call('GET', '/helios/v1/models');
+      if (r.status === 200 && r.data.you) Object.assign(S.me, { today: r.data.you.today, per_day: r.data.you.per_day });
+    } else {
+      const r = await call('GET', '/helios/v1/me');
+      if (r.status === 200) Object.assign(S.me, { today: r.data.today, per_day: r.data.per_day, key: r.data.key });
+    }
+    drawUsage();
+  }
+
+  function drawUsage() {
+    const me = S.me || {};
+    const u = $('usage');
+    if (me.per_day == null || me.today == null) { u.hidden = true; } else {
+      u.hidden = false;
+      $('usage-fill').style.width = Math.min(100, (100 * me.today) / Math.max(1, me.per_day)).toFixed(1) + '%';
+      $('usage-text').textContent = remaining();
+    }
+    if (!S.busy) $('status').textContent = remaining();
+    const who = $('who');
+    who.replaceChildren();
+    if (S.profile === 'enterprise') who.append(h('b', { text: me.enterpriseName || 'Enterprise' }));
+    else if (HOST === 'web' && me.who) who.append(h('b', { text: me.who.shown || 'Signed in' }));
+    else if (HOST === 'desktop') who.append(h('b', { text: me.via === 'own' ? 'Your own RunPod endpoints' : me.via === 'key' ? 'Helios key' : 'Not set up yet' }));
+    for (const b of document.querySelectorAll('.profile button')) b.setAttribute('aria-checked', String(b.dataset.profile === S.profile));
+  }
+
+  async function loadProfile() {
+    S.kit = {};
+    S.states = {};
+    let models = [];
+    if (S.profile === 'enterprise') {
+      if (HOST === 'web' && !entKey()) { S.models = []; S.me = Object.assign(S.me || {}, { today: null, per_day: null }); return; }
+      const r = await call('GET', '/helios/v1/models');
+      if (r.status !== 200) { S.models = []; toast(failure(r).message); return; }
+      models = (r.data.data || []).map((m) => ({ id: m.id, name: m.name || m.id, about: m.about, kind: m.kind || (/^hyperion/.test(m.id) ? 'run' : 'chat'),
+        line: m.line || String(m.id).split('-').pop() }));
+      S.me = Object.assign(S.me || {}, { today: r.data.you ? r.data.you.today : null, per_day: r.data.you ? r.data.you.per_day : null, enterpriseName: r.data.you ? r.data.you.name : '' });
+    } else {
+      const r = await call('GET', '/helios/v1/me');
+      if (r.status === 401 && HOST === 'web') { S.models = []; return 'signin'; }
+      if (r.status !== 200) { S.models = []; toast(failure(r).message); return; }
+      S.me = Object.assign(S.me || {}, r.data);
+      models = r.data.models || [];
+    }
+    S.models = models;
+    S.planet = prefs['planet.' + S.profile] || null;
+    await loadChats();
+    if (models.length) wakeAll();
+  }
+
+  async function wakeAll(model = 'all') {
+    const r = await call('POST', '/helios/v1/peachytime', { model, hold: 180 });
+    if (r.status === 200 && r.data.models) for (const [m, v] of Object.entries(r.data.models)) S.states[m] = v.state;
+    if (!$('panel').hidden) drawPanel();
+  }
+
+  async function switchProfile(p) {
+    if (p === S.profile) return;
+    if (S.busy) stop();
+    if (p === 'enterprise' && HOST === 'web' && !entKey()) { enterpriseSheet(); return; }
+    if (p === 'enterprise' && HOST === 'desktop' && S.me && S.me.profiles && !S.me.profiles.enterprise) { enterpriseSheet(); return; }
+    S.profile = p;
+    prefs.profile = p;
+    savePrefs();
+    S.conn = null;
+    await loadProfile();
+    drawAll();
+  }
+
+  function drawAll() { drawUsage(); drawOrbit(); draw(true); drawRail(); if (!$('panel').hidden) drawPanel(); }
+
+  function openPanel(v) {
+    const show = v === undefined ? $('panel').hidden : v;
+    $('panel').hidden = !show;
+    $('app').classList.toggle('with-panel', show);
+    if (show) drawPanel();
+  }
+
+  function sec(title, ...kids) { return h('section', { class: 'sec' }, h('h3', { text: title }), ...kids); }
+
+  async function drawPanel() {
+    const body = $('panel-body');
+    body.replaceChildren();
+    const me = S.me || {};
+    const rows = S.models.map((m) => {
+      const st = S.states[m.id];
+      return h('div', { class: 'row', style: { '--hue': hueOf(m.id) } }, h('i'), h('span', { class: 'grow', text: m.name }),
+        h('small', { class: st === 'awake' ? 'state-awake' : st === 'waking' || st === 'woken' ? 'state-waking' : '', text: st === 'awake' ? 'awake' : st === 'waking' || st === 'woken' ? 'waking up' : st ? st : '' }),
+        h('button', { class: 'mini', text: 'Wake', title: 'Start it now, so it\'s ready when you ask', onclick: () => wakeAll(m.id) }));
+    });
+    body.append(sec('Models', rows.length ? rows : h('p', { text: setupNote() }),
+      rows.length ? h('p', { text: 'They only run while they\'re answering. After a quiet spell the first answer takes a few minutes; Helios wakes them as you open it.' }) : null));
+
+    if (HOST === 'web' && S.profile === 'personal' && me.who) {
+      body.append(sec('Your key', h('p', { text: me.key ? 'Your key starts ' + me.key.start + '. Making a new one stops the old one.' : 'A key lets the Helios app on your computer use your account: helios login, then paste it.' }),
+        h('button', { class: 'btn btn-ghost', text: me.key ? 'Make a new key' : 'Make a key', onclick: makeKey })));
+    }
+    if (HOST === 'desktop' && S.profile === 'personal') {
+      body.append(sec('Your models', h('p', { text: me.via === 'own' ? 'Helios uses your own RunPod endpoints (helios setup).' : me.via === 'key' ? 'Helios uses your Helios key from the website.' : 'Not set up yet.' }),
+        h('button', { class: 'btn btn-ghost', text: me.via === 'key' ? 'Use another Helios key' : 'Use a Helios key', onclick: heliosKeySheet })));
+    }
+    const ent = HOST === 'web' ? entKey() : me.profiles && me.profiles.enterprise;
+    body.append(sec('Enterprise', h('p', { text: ent ? 'An enterprise key is set' + (HOST === 'web' ? ' on this browser.' : ' on this computer.') : 'If your company gave you an enterprise key, add it here to use its models.' }),
+      h('div', { class: 'ask-btns' }, h('button', { class: 'btn btn-ghost', text: ent ? 'Change it' : 'Add an enterprise key', onclick: enterpriseSheet }),
+        ent ? h('button', { class: 'btn btn-ghost', text: 'Remove it', onclick: removeEnterprise }) : null)));
+
+    if (HOST === 'desktop') {
+      const c = await connectors();
+      const servers = (c && c.servers) || [];
+      body.append(sec('Connectors', servers.length ? servers.map((s) => h('div', { class: 'row', style: { '--hue': 'var(--m-tool)' } }, h('i'), h('span', { class: 'grow', text: s.name }), h('small', { text: s.tools + ' tools' })))
+        : h('p', { text: 'Connectors give the models more tools (your files, GitHub, and so on). Add one in Terminal: helios mcp add NAME -- COMMAND' }),
+      c && c.problems && c.problems.length ? h('p', { class: 'oops', text: c.problems.join('; ') }) : null,
+      h('p', { text: 'Tools that only read run straight away. Anything that could change something asks you first.' })));
+      const r = await call('GET', '/helios/local/files');
+      if (r.status === 200) {
+        body.append(sec('This folder', h('p', { text: r.data.folder }), (r.data.files || []).slice(0, 40).map((f) => h('div', { class: 'row', style: { '--hue': 'var(--m-orion)' } }, h('i'),
+          h('span', { class: 'grow', text: f.name }), h('button', { class: 'mini', text: 'Attach', onclick: () => attachFromFolder(f.name) }))),
+        !(r.data.files || []).length ? h('p', { text: 'No .csv files here. The models can read any .csv in this folder when you name it.' }) : null));
+      }
+    }
+    const acct = [h('button', { class: 'btn btn-ghost', text: 'Keyboard shortcuts', onclick: shortcutsSheet })];
+    if (HOST === 'web' && me.who) acct.push(h('button', { class: 'btn btn-ghost', text: 'Sign out', onclick: signOut }), h('button', { class: 'btn btn-ghost', text: 'Delete my account', onclick: forgetSheet }));
+    body.append(sec('You', h('div', { class: 'ask-btns' }, acct)));
+  }
+
+  // ── sheets ─────────────────────────────────────────────────────────────────────────────────────────────────
+  function sheet(...kids) {
+    const s = $('sheet');
+    s.replaceChildren(...kids);
+    $('sheet-veil').hidden = false;
+    const f = s.querySelector('input, button.btn-sol, button');
+    if (f) setTimeout(() => f.focus(), 30);
+  }
+  function closeSheet() { $('sheet-veil').hidden = true; $('input').focus(); }
+
+  function enterpriseSheet() {
+    const input = h('input', { type: 'password', placeholder: 'aeg_…', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Enterprise key' });
+    const remember = h('input', { type: 'checkbox' });
+    const err = h('p', { class: 'err' });
+    const go = async () => {
+      const k = input.value.trim();
+      if (!/^aeg_[a-z0-9]{8}_[A-Za-z0-9_-]{43}$/.test(k)) { err.textContent = 'An enterprise key looks like aeg_ then 8 letters, then 43 more.'; return; }
+      if (HOST === 'web') {
+        try { sessionStorage.setItem('helios.enterprise', k); if (remember.checked) localStorage.setItem('helios.enterprise', k); else localStorage.removeItem('helios.enterprise'); } catch { /* private mode */ }
+      } else {
+        const r = await call('POST', '/helios/local/settings', { enterprise: k });
+        if (r.status !== 200) { err.textContent = r.data.error || 'Couldn\'t save it.'; return; }
+        S.me.profiles = Object.assign(S.me.profiles || {}, { enterprise: true });
+      }
+      closeSheet();
+      S.profile = 'personal';
+      await switchProfile('enterprise');
+      if (!S.models.length) toast('That key didn\'t open any models. Check it and try again.');
+    };
+    sheet(h('h2', { text: 'Use an enterprise key' }), h('p', { text: 'Your company gives you this key. It opens your company\'s models here, with its own limits.' }),
+      input, HOST === 'web' ? h('label', { class: 'check' }, remember, 'Keep it on this browser (otherwise it\'s forgotten when you close the tab)') : null, err,
+      h('div', { class: 'sheet-btns' }, h('button', { class: 'btn btn-ghost', text: 'Cancel', onclick: closeSheet }), h('button', { class: 'btn btn-sol', text: 'Use this key', onclick: go })));
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  }
+
+  async function removeEnterprise() {
+    if (HOST === 'web') { try { sessionStorage.removeItem('helios.enterprise'); localStorage.removeItem('helios.enterprise'); } catch { /* fine */ } }
+    else { await call('POST', '/helios/local/settings', { enterprise: '' }); if (S.me.profiles) S.me.profiles.enterprise = false; }
+    if (S.profile === 'enterprise') { S.profile = 'enterprise-'; await switchProfile('personal'); } else drawPanel();
+  }
+
+  function heliosKeySheet() {
+    const input = h('input', { type: 'password', placeholder: 'hel_…', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Helios key' });
+    const err = h('p', { class: 'err' });
+    const go = async () => {
+      const r = await call('POST', '/helios/local/settings', { helios: input.value.trim() });
+      if (r.status !== 200) { err.textContent = r.data.error || 'Couldn\'t save it.'; return; }
+      closeSheet();
+      await loadProfile();
+      drawAll();
+    };
+    sheet(h('h2', { text: 'Use a Helios key' }), h('p', {}, 'Get one free at ', h('a', { href: ((S.me && S.me.site) || 'https://djp7.pythonanywhere.com') + '/helios/key', target: '_blank', rel: 'noopener', text: 'the Helios key page' }),
+      ': sign in with your email, press Make a key, and paste it here.'), input, err,
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn btn-ghost', text: 'Cancel', onclick: closeSheet }), h('button', { class: 'btn btn-sol', text: 'Save', onclick: go })));
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  }
+
+  async function makeKey() {
+    const r = await call('POST', '/helios/api/key', {});
+    if (r.status !== 200) { toast(failure(r).message); return; }
+    const box = h('div', { class: 'keybox', text: r.data.key });
+    const copy = h('button', { class: 'btn btn-sol', text: 'Copy the key', onclick: () => navigator.clipboard.writeText(r.data.key).then(() => { copy.textContent = 'Copied'; }) });
+    sheet(h('h2', { text: 'Your Helios key' }), h('p', { text: 'Copy it now: it\'s only shown this once. On your computer, open Terminal and type helios login, then paste it. Anyone with this key can use your account, so keep it to yourself.' }),
+      box, h('div', { class: 'sheet-btns' }, h('button', { class: 'btn btn-ghost', text: 'Done', onclick: () => { closeSheet(); refreshUsage().then(() => { if (!$('panel').hidden) drawPanel(); }); } }), copy));
+  }
+
+  function shortcutsSheet() {
+    const k = (...keys) => h('span', {}, keys.map((x) => h('kbd', { text: x })));
+    sheet(h('h2', { text: 'Keyboard shortcuts' }), h('div', { class: 'keys' },
+      k(MOD, 'K'), 'Commands, models and chats',
+      k(ALT, '1–9'), 'Pick a model in the orbit',
+      k(MOD, '.'), 'Next model',
+      k(MOD, 'Shift', 'O'), 'New chat',
+      k(MOD, 'B'), 'Show or hide your chats',
+      k(MOD, 'I'), 'Show or hide details',
+      k('Enter'), 'Send (Shift Enter for a new line)',
+      k('↑'), 'Edit your last message (in an empty box)',
+      k('Esc'), 'Stop, or close what\'s open',
+      k('/'), 'Jump to the message box'),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn btn-sol', text: 'Done', onclick: closeSheet })));
+  }
+
+  function forgetSheet() {
+    sheet(h('h2', { text: 'Delete your Helios account?' }), h('p', { text: 'Your key stops working and the website forgets your account. Chats saved in this browser stay until you delete them.' }),
+      h('div', { class: 'sheet-btns' }, h('button', { class: 'btn btn-ghost', text: 'Keep it', onclick: closeSheet }),
+        h('button', { class: 'btn btn-sol', text: 'Delete my account', onclick: async () => { await call('POST', '/helios/api/forget', {}); closeSheet(); showGate(); } })));
+  }
+
+  async function signOut() { await call('POST', '/helios/api/signout', {}); showGate(); }
+
+  let toastT = null;
+  function toast(text) {
+    const s = $('status');
+    s.textContent = text;
+    clearTimeout(toastT);
+    toastT = setTimeout(() => { s.textContent = S.busy ? 'Esc stops' : remaining(); }, 6000);
+  }
+
+  // ── the palette ────────────────────────────────────────────────────────────────────────────────────────────
+  function paletteItems(q) {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const fits = (s) => words.every((w) => s.toLowerCase().includes(w));
+    const out = [];
+    planets().forEach((p, i) => { const label = p.name; if (fits(label + ' model ' + (p.focus || ''))) out.push({ sec: 'Models', label, hue: p.hue, keys: i < 9 ? [ALT, String(i + 1)] : null, note: p.key === S.planet ? 'now' : '', run: () => choose(p.key) }); });
+    if (words.length) S.chats.filter((c) => c.history.length && fits(c.title || '')).slice(0, 8).forEach((c) => out.push({ sec: 'Chats', label: c.title, hue: hueOf(c.model), run: () => openChat(c.id) }));
+    const acts = [
+      ['New chat', [MOD, 'Shift', 'O'], newChat],
+      [(S.think ? 'Stop thinking first' : 'Think first'), null, () => setThink(!S.think)],
+      [S.profile === 'personal' ? 'Switch to Enterprise' : 'Switch to Personal', null, () => switchProfile(S.profile === 'personal' ? 'enterprise' : 'personal')],
+      ['Show or hide chats', [MOD, 'B'], toggleRail],
+      ['Show or hide details', [MOD, 'I'], () => openPanel()],
+      ['Attach a .csv file', null, () => $('file').click()],
+      ['Wake the models', null, () => wakeAll()],
+      ['Use an enterprise key', null, enterpriseSheet],
+      ['Keyboard shortcuts', [MOD, '/'], shortcutsSheet],
+    ];
+    if (HOST === 'web' && S.me && S.me.who && S.profile === 'personal') acts.push(['Make a key for the Helios app', null, makeKey], ['Sign out', null, signOut]);
+    if (HOST === 'desktop') acts.push(['Use a Helios key', null, heliosKeySheet]);
+    if (current() && current().history.length) acts.push(['Delete this chat', null, () => deleteChat(S.cur)]);
+    for (const [label, keys, run] of acts) if (fits(label)) out.push({ sec: 'Actions', label, keys, run });
+    return out;
+  }
+
+  function openPalette() {
+    $('veil').hidden = false;
+    const inp = $('palette-input');
+    inp.value = '';
+    drawPalette();
+    inp.focus();
+  }
+  function closePalette() { $('veil').hidden = true; $('input').focus(); }
+  function drawPalette() {
+    const items = S.pal.items = paletteItems($('palette-input').value);
+    S.pal.sel = Math.min(S.pal.sel, Math.max(0, items.length - 1));
+    const list = $('palette-list');
+    list.replaceChildren();
+    if (!items.length) { list.append(h('div', { class: 'pal-empty', text: 'Nothing like that. Try a model\'s name, a word from a chat, or "new".' })); return; }
+    let sec_ = '';
+    items.forEach((it, i) => {
+      if (it.sec !== sec_) { sec_ = it.sec; list.append(h('div', { class: 'pal-sec', text: sec_ })); }
+      list.append(h('button', { class: 'pal-item' + (i === S.pal.sel ? ' sel' : ''), role: 'option', 'aria-selected': String(i === S.pal.sel), style: it.hue ? { '--hue': it.hue } : null,
+        onmousemove: () => { if (S.pal.sel !== i) { S.pal.sel = i; drawPalette(); } }, onclick: () => { closePalette(); it.run(); } },
+      h('i'), h('span', { class: 'lbl', text: it.label }),
+      it.note ? h('small', { text: it.note }) : null, it.keys ? h('span', {}, it.keys.map((x) => h('kbd', { text: x }))) : null));
+    });
+    const sel = list.querySelector('.sel');
+    if (sel) sel.scrollIntoView({ block: 'nearest' });
+  }
+
+  // ── layout bits ────────────────────────────────────────────────────────────────────────────────────────────
+  const overlay = () => window.matchMedia('(max-width: 900px)').matches;
+  function toggleRail() {
+    if (overlay()) { $('app').classList.toggle('rail-open'); return; }
+    const off = !$('app').classList.contains('no-rail');
+    $('app').classList.toggle('no-rail', off);
+    prefs.rail = !off;
+    savePrefs();
+  }
+  function closeRailIfOverlay() { if (overlay()) $('app').classList.remove('rail-open'); }
+  function setThink(v) { S.think = v; prefs.think = v; savePrefs(); $('think').setAttribute('aria-checked', String(v)); }
+
+  // ── signing in (website) ───────────────────────────────────────────────────────────────────────────────────
+  let pending = null;
+  function showGate() {
+    $('app').hidden = true;
+    $('gate').hidden = false;
+    $('gate-mail').hidden = false;
+    $('gate-code').hidden = true;
+    $('gate-error').textContent = '';
+    setTimeout(() => $('gate-email').focus(), 30);
+  }
+  async function gateMail(e) {
+    e.preventDefault();
+    const btn = e.submitter || $('gate-mail').querySelector('button');
+    btn.disabled = true;
+    $('gate-error').textContent = '';
+    const email = $('gate-email').value.trim();
+    const r = await call('POST', '/helios/api/signin', { email }).catch((x) => ({ status: 0, data: { error: x.message } }));
+    btn.disabled = false;
+    if (r.status !== 200) { $('gate-error').textContent = r.data.error || 'That didn\'t work. Try again.'; return; }
+    pending = r.data.id;
+    $('gate-to').textContent = email;
+    $('gate-mail').hidden = true;
+    $('gate-code').hidden = false;
+    $('gate-digits').value = '';
+    $('gate-digits').focus();
+  }
+  async function gateCode(e) {
+    if (e) e.preventDefault();
+    const btn = $('gate-code').querySelector('button[type=submit]');
+    btn.disabled = true;
+    const r = await call('POST', '/helios/api/verify', { id: pending, code: $('gate-digits').value }).catch((x) => ({ status: 0, data: { error: x.message } }));
+    btn.disabled = false;
+    if (r.status !== 200) { $('gate-error').textContent = r.data.error || 'That didn\'t work.'; $('gate-digits').select(); return; }
+    $('gate').hidden = true;
+    S.profile = 'personal';
+    await start();
+  }
+
+  /** /helios/key brings you here: the key part of Details (and a key straight away, if you don't have one yet). */
+  function keyLanding() {
+    if (location.hash !== '#key' || HOST !== 'web') return;
+    history.replaceState(null, '', location.pathname);
+    if (S.profile !== 'personal' || !S.me || !S.me.who) return;
+    openPanel(true);
+    if (!S.me.key) makeKey();
+  }
+
+  // ── keys ───────────────────────────────────────────────────────────────────────────────────────────────────
+  function keys(e) {
+    const mod = MAC ? e.metaKey : e.ctrlKey;
+    const typing = /INPUT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName);
+    if (!$('veil').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); S.pal.sel = Math.min(S.pal.items.length - 1, S.pal.sel + 1); drawPalette(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); S.pal.sel = Math.max(0, S.pal.sel - 1); drawPalette(); }
+      else if (e.key === 'Enter') { e.preventDefault(); const it = S.pal.items[S.pal.sel]; closePalette(); if (it) it.run(); }
+      else if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); closePalette(); }
+      return;
+    }
+    if (!$('sheet-veil').hidden) { if (e.key === 'Escape') { e.preventDefault(); closeSheet(); } return; }
+    if ($('app').hidden) return;
+    if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); newChat(); return; }
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleRail(); return; }
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'i') { e.preventDefault(); openPanel(); return; }
+    if (mod && (e.key === '/' || e.code === 'Slash')) { e.preventDefault(); shortcutsSheet(); return; }
+    if (mod && e.key === '.') {
+      e.preventDefault();
+      const ps = planets(), i = ps.findIndex((p) => p.key === S.planet);
+      if (ps.length) choose(ps[(i + (e.shiftKey ? ps.length - 1 : 1)) % ps.length].key);
+      return;
+    }
+    if (e.altKey && !mod && /^Digit[1-9]$/.test(e.code)) {
+      const p = planets()[Number(e.code.slice(5)) - 1];
+      if (p) { e.preventDefault(); choose(p.key); }
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (S.asking.size) { e.preventDefault(); for (const r of S.asking.values()) r('no'); return; }
+      if (S.busy) { e.preventDefault(); stop(); return; }
+      if ($('app').classList.contains('rail-open')) { $('app').classList.remove('rail-open'); return; }
+      if (!$('panel').hidden && overlay()) { openPanel(false); return; }
+    }
+    if (e.key === '/' && !typing) { e.preventDefault(); $('input').focus(); }
+  }
+
+  // ── starting ───────────────────────────────────────────────────────────────────────────────────────────────
+  async function start() {
+    $('kbd-k').textContent = MOD + ' K';
+    S.think = !!prefs.think;
+    $('think').setAttribute('aria-checked', String(S.think));
+    if (prefs.rail === false && !overlay()) $('app').classList.add('no-rail');
+    S.profile = prefs.profile === 'enterprise' ? 'enterprise' : 'personal';
+    let got = await loadProfile();
+    if (got === 'signin') {
+      if (entKey()) { S.profile = 'enterprise'; got = await loadProfile(); } else { showGate(); return; }
+    }
+    $('gate').hidden = true;
+    $('app').hidden = false;
+    drawAll();
+    $('input').focus();
+    keyLanding();
+  }
+
+  function wire() {
+    $('gate-mail').addEventListener('submit', gateMail);
+    $('gate-code').addEventListener('submit', gateCode);
+    $('gate-digits').addEventListener('input', () => { const v = $('gate-digits').value.replace(/\D/g, ''); if (v.length === 6) gateCode(); });
+    $('gate-again').addEventListener('click', async () => {
+      const r = await call('POST', '/helios/api/resend', { id: pending });
+      $('gate-error').textContent = r.status === 200 ? 'Sent another one.' : r.data.error || 'That didn\'t work.';
+    });
+    $('gate-back').addEventListener('click', showGate);
+    $('gate-enterprise').addEventListener('click', () => { $('gate').hidden = true; $('app').hidden = false; S.profile = 'personal'; S.me = S.me || {}; drawAll(); enterpriseSheet(); });
+    $('new-chat').addEventListener('click', newChat);
+    $('toggle-rail').addEventListener('click', toggleRail);
+    $('toggle-panel').addEventListener('click', () => openPanel());
+    $('close-panel').addEventListener('click', () => openPanel(false));
+    $('open-palette').addEventListener('click', openPalette);
+    $('send').addEventListener('click', send);
+    $('think').addEventListener('click', () => setThink(!S.think));
+    $('attach').addEventListener('click', () => $('file').click());
+    $('file').addEventListener('change', (e) => { attach([...e.target.files]); e.target.value = ''; });
+    for (const b of document.querySelectorAll('.profile button')) b.addEventListener('click', () => switchProfile(b.dataset.profile));
+    const input = $('input');
+    input.addEventListener('input', autosize);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+      else if (e.key === 'ArrowUp' && !input.value && editLast()) e.preventDefault();
+    });
+    $('palette-input').addEventListener('input', () => { S.pal.sel = 0; drawPalette(); });
+    $('veil').addEventListener('mousedown', (e) => { if (e.target === $('veil')) closePalette(); });
+    $('sheet-veil').addEventListener('mousedown', (e) => { if (e.target === $('sheet-veil')) closeSheet(); });
+    document.addEventListener('keydown', keys);
+    const comp = $('composer');
+    let depth = 0;
+    window.addEventListener('dragenter', (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { depth++; comp.classList.add('drop'); } });
+    window.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) comp.classList.remove('drop'); });
+    window.addEventListener('dragover', (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+    window.addEventListener('drop', (e) => {
+      depth = 0; comp.classList.remove('drop');
+      if (e.dataTransfer && e.dataTransfer.files.length && !$('app').hidden) { e.preventDefault(); attach([...e.dataTransfer.files]); }
+    });
+  }
+
+  wire();
+  start();
+})();

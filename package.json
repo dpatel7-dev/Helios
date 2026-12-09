@@ -1,6 +1,6 @@
 {
   "name": "helios",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Every Hyperion model in one place: talk to Phaethon-Nyx and it uses Kepler, Hermes and Orion as it needs them, or call any one model yourself. The same models and the same power for a person or a company. Sol the sun keeps you company.",
   "bin": { "helios": "bin/helios.js" },
   "scripts": {
@@ -15,6 +15,7 @@
   "files": [
     "bin",
     "src",
+    "app",
     "install.sh",
     "install.ps1",
     "README.md",

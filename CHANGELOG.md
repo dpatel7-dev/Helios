@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0
+- The Helios app: `helios app` opens it in your browser, and the website has it at /helios/app with nothing to
+  install. One design for both: a sky of stars that drifts behind glass, each model in its own colour, and Sol's
+  corner of the sky brightening while a model works. Pick a model on the orbit above the message box (Kepler, Hermes
+  and Orion each have a planet, so you can ask one of them directly), or with Alt 1–9; Ctrl K (⌘K on a Mac) finds any
+  model, chat or action. Tool calls show as they happen, like Claude's: open one to see what was asked and what came
+  back. Connector tools that would change something ask first: allow once, always, or not.
+- Personal and Enterprise: an enterprise key opens your company's models in the same app, with its own chats.
+- A free Helios key from the website (/helios/key, signed in with your email): `helios login`, then `helios` and
+  `helios app` use the website's Nyx models, 100 requests a day, with no RunPod of your own. Your own endpoints
+  (`helios setup`) still come first when they're set up.
+
 ## 1.1.0
 - Connectors: add MCP servers (`helios mcp add NAME -- COMMAND ...` for one on this computer, or
   `helios mcp add NAME https://... --header "Authorization: Bearer ..."` for one on the web). Phaethon uses their
