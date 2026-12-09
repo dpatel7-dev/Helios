@@ -13,13 +13,14 @@ const AEGIS_ROUNDS = 24;                 // (an agent with connectors does longe
 const _kit = {};
 
 /** Phaethon's system message and tools, as the line's API serves them (the same ones Phaethon learned with). */
-async function kit(cfg, line, onWait) {
-  if (!_kit[line]) {
-    _kit[line] = line === 'aegis'
-      ? await api.aegisRun(cfg, { do: 'tools', line: 'aegis' }, { onWait })
+async function kit(cfg, line, onWait, key = false) {
+  const k = (key ? 'key:' : '') + line;
+  if (!_kit[k]) {
+    _kit[k] = line === 'aegis' || key
+      ? await api.aegisRun(cfg, { do: 'tools', line }, { onWait })
       : await api.run(cfg.endpoints.hyperion, cfg.key, { do: 'tools', line });
   }
-  return _kit[line];
+  return _kit[k];
 }
 
 /** One turn: `history` is the conversation so far ({role, content} and tool turns), changed in place. Returns the
@@ -27,14 +28,18 @@ async function kit(cfg, line, onWait) {
  * from mcp.js) adds the person's own tools; ask(name, args) -> 'yes' | 'no' | 'always' decides any that change things. */
 async function turn(cfg, history, text, { line = cfg.line, think = false, onTool = () => {}, root = process.cwd(), connectors = null,
   ask = null, onWait = null, model = 'phaethon-aegis' } = {}) {
-  const aegis = line === 'aegis';
+  let aegis = line === 'aegis';
   if (aegis && !cfg.aegis) throw new api.HeliosError('The Aegis line needs an Aegis key. If you were given one: helios aegis');
-  if (!aegis && !cfg.endpoints.phaethon) throw new api.HeliosError('Talking to Helios needs Phaethon-Nyx on RunPod. Set it up once with: helios setup');
-  const hyperion = aegis || cfg.endpoints.hyperion ? await kit(cfg, line, onWait) : null;
+  const key = !aegis && !cfg.endpoints.phaethon && cfg.helios && line === 'nyx';    // (no RunPod of your own: the website's, with your Helios key)
+  if (!aegis && !cfg.endpoints.phaethon && !key) {
+    throw new api.HeliosError('Talking to Helios needs Phaethon-Nyx. Get a free key at the website\'s /helios/key, then: helios login  (or your own RunPod: helios setup)');
+  }
+  if (key) { cfg = api.viaKey(cfg); aegis = true; line = 'nyx'; if (model === 'phaethon-aegis') model = 'phaethon-nyx'; }
+  const hyperion = aegis || cfg.endpoints.hyperion ? await kit(cfg, key ? 'nyx' : line, onWait, key) : null;
   const tools = [...((hyperion && hyperion.tools) || []), ...((connectors && connectors.tools) || [])];
   history.push({ role: 'user', content: text });
   const system = { role: 'system', content: hyperion ? hyperion.system : 'You are Phaethon. Keep answers short unless asked for more.' };
-  const rounds = aegis ? AEGIS_ROUNDS : ROUNDS;
+  const rounds = aegis && !key ? AEGIS_ROUNDS : ROUNDS;
   for (let round = 0; round < rounds; round++) {
     const msg = aegis
       ? await api.aegisChat(cfg, [system, ...history], { tools, model, onWait })

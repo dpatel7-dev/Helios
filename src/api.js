@@ -81,7 +81,7 @@ async function chat(endpoint, key, messages, { tools, prefer = 'phaethon', think
 /** One request to the Aegis gateway. On demand: while a model wakes (503 + Retry-After) it waits and asks again. */
 async function aegis(cfg, method, rest, body, { onWait, wait = 1500000, job = false } = {}) {
   if (!cfg.aegis) throw new HeliosError('No Aegis key yet. If you were given one: helios aegis');
-  const url = cfg.site + '/aegis/v1/' + rest;
+  const url = cfg.site + (cfg.gatewayPath || '/aegis/v1/') + rest;
   const start = Date.now();
   for (;;) {
     const ac = new AbortController();
@@ -101,7 +101,8 @@ async function aegis(cfg, method, rest, body, { onWait, wait = 1500000, job = fa
       continue;
     }
     if (res.status === 404 && job) throw Object.assign(new HeliosError('Aegis lost that answer'), { status: 404 });
-    if (res.status === 404) throw new HeliosError('Aegis doesn\'t know that key (or it was changed). Ask for a new one, then: helios aegis');
+    if (res.status === 404 && !cfg.gatewayPath) throw new HeliosError('Aegis doesn\'t know that key (or it was changed). Ask for a new one, then: helios aegis');
+    if (res.status === 401 && cfg.gatewayPath) throw new HeliosError((data.error || 'The website didn\'t accept your Helios key.') + ' Then: helios login');
     if (!res.ok) throw Object.assign(new HeliosError(data.error || 'Aegis said ' + res.status), { status: res.status });
     return data;
   }
@@ -143,7 +144,7 @@ async function aegisChat(cfg, messages, { tools, model = 'phaethon-aegis', most 
         }
         if (onWait) onWait(d.warming ? 'waking' : 'working', Date.now() - start);
         await sleep(1000 * Math.min(30, Math.max(1, Number(d.retry) || 10)));
-        d = await aegis(cfg, 'GET', String(d.poll).replace(/^.*\/aegis\/v1\//, ''), undefined, { onWait, job: true });
+        d = await aegis(cfg, 'GET', String(d.poll).replace(/^.*\/(aegis|helios)\/v1\//, ''), undefined, { onWait, job: true });
       }
       break;
     } catch (e) {
@@ -191,4 +192,7 @@ async function aegisWake(cfg, model = 'all', hold = 180) {
   return d.models || {};
 }
 
-module.exports = { run, chat, site, request, openaiUrl, setApi, aegis, aegisRun, aegisChat, wake, aegisWake, HeliosError };
+/** The website's Helios gateway, with your Helios key: it answers the way the Aegis gateway does. */
+const viaKey = (cfg) => ({ ...cfg, aegis: cfg.helios, gatewayPath: '/helios/v1/' });
+
+module.exports = { run, chat, site, request, openaiUrl, setApi, aegis, aegisRun, aegisChat, wake, aegisWake, viaKey, HeliosError };

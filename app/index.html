@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#05060f">
+<title>Helios</title>
+<link rel="icon" href="sol.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<script src="space.js" defer></script>
+<script src="md.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<canvas id="space" aria-hidden="true"></canvas>
+
+<!-- signing in (the website only) -->
+<section id="gate" class="gate" hidden>
+  <div class="gate-card glass">
+    <div class="gate-mark"><img src="sol.svg" alt="" width="44" height="44"><h1>Helios</h1></div>
+    <p class="gate-lede">Phaethon, Kepler, Hermes and Orion in one place. Sign in with your email to use them here, or to get a key for the Helios app on your computer.</p>
+    <form id="gate-mail" class="gate-form" autocomplete="on">
+      <label for="gate-email">Email</label>
+      <input id="gate-email" type="email" name="email" autocomplete="email" required placeholder="you@example.com">
+      <button class="btn btn-sol" type="submit">Send me a code</button>
+    </form>
+    <form id="gate-code" class="gate-form" hidden>
+      <label for="gate-digits">The 6-digit code we sent to <span id="gate-to"></span></label>
+      <input id="gate-digits" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required class="digits" placeholder="000000">
+      <button class="btn btn-sol" type="submit">Sign in</button>
+      <div class="gate-row"><button class="btn-text" type="button" id="gate-again">Send another code</button><button class="btn-text" type="button" id="gate-back">Use another address</button></div>
+    </form>
+    <p class="gate-error" id="gate-error" role="alert"></p>
+    <p class="gate-fine">Free: 100 requests a day. The website keeps a hash of your address, never the address itself.</p>
+    <button class="btn-text gate-ent" type="button" id="gate-enterprise">I have an enterprise key</button>
+  </div>
+</section>
+
+<!-- the app -->
+<div id="app" class="app" hidden>
+  <aside class="rail glass-dim" id="rail" aria-label="Chats">
+    <div class="rail-top">
+      <div class="brand"><img src="sol.svg" alt="" width="22" height="22"><span>Helios</span></div>
+      <button class="icon-btn" id="new-chat" title="New chat" aria-label="New chat"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button>
+    </div>
+    <nav class="path" id="chats" aria-label="Your chats"></nav>
+    <div class="rail-foot">
+      <div class="profile" role="radiogroup" aria-label="Account">
+        <button role="radio" data-profile="personal" id="pf-personal">Personal</button>
+        <button role="radio" data-profile="enterprise" id="pf-enterprise">Enterprise</button>
+      </div>
+      <div class="usage" id="usage" hidden><div class="usage-bar"><i id="usage-fill"></i></div><span id="usage-text"></span></div>
+      <div class="me-line" id="who"></div>
+    </div>
+  </aside>
+
+  <main class="stage" id="stage">
+    <header class="stage-top">
+      <button class="icon-btn" id="toggle-rail" title="Chats" aria-label="Show or hide chats"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h12"/></svg></button>
+      <h2 id="chat-title" class="chat-title">New chat</h2>
+      <button class="kbd-hint" id="open-palette" title="Commands and models"><span id="kbd-k">Ctrl K</span></button>
+      <button class="icon-btn" id="toggle-panel" title="Details" aria-label="Show or hide details"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M10 9v4.5M10 6.6v.1"/></svg></button>
+    </header>
+
+    <div class="scroll" id="scroll">
+      <div class="transcript" id="transcript" aria-live="polite"></div>
+      <div class="empty" id="empty"></div>
+    </div>
+
+    <footer class="dock">
+      <div class="orbit" id="orbit" role="radiogroup" aria-label="Model"></div>
+      <div class="composer glass" id="composer">
+        <div class="chips" id="chips"></div>
+        <textarea id="input" rows="1" placeholder="Ask Phaethon anything" aria-label="Message"></textarea>
+        <div class="composer-row">
+          <button class="pill" id="attach" title="Attach a .csv file"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 7.5l-5.4 5.4a1.9 1.9 0 01-2.7-2.7l6-6a3.2 3.2 0 014.5 4.5l-6.2 6.2"/></svg><span>File</span></button>
+          <button class="pill" id="think" role="switch" aria-checked="false" title="Let the model think before answering (slower)"><span class="tick"></span><span>Think first</span></button>
+          <span class="grow"></span>
+          <span class="status" id="status"></span>
+          <button class="send" id="send" title="Send (Enter)" aria-label="Send"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5"/></svg></button>
+        </div>
+        <input type="file" id="file" accept=".csv,text/csv" multiple hidden>
+      </div>
+    </footer>
+  </main>
+
+  <aside class="panel glass" id="panel" hidden aria-label="Details">
+    <div class="panel-head"><h2>Details</h2><button class="icon-btn" id="close-panel" aria-label="Close details"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div>
+    <div class="panel-body" id="panel-body"></div>
+  </aside>
+</div>
+
+<!-- the command palette -->
+<div class="veil" id="veil" hidden>
+  <div class="palette glass" id="palette" role="dialog" aria-modal="true" aria-label="Commands">
+    <input id="palette-input" placeholder="Switch model, find a chat, or do something" aria-label="Search commands" autocomplete="off" spellcheck="false">
+    <div class="palette-list" id="palette-list" role="listbox"></div>
+  </div>
+</div>
+
+<!-- a small sheet: enterprise key, shortcuts, a new key -->
+<div class="veil" id="sheet-veil" hidden>
+  <div class="sheet glass" id="sheet" role="dialog" aria-modal="true"></div>
+</div>
+</body>
+</html>
