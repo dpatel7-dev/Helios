@@ -166,4 +166,29 @@ async function site(base, kind, body) {
   return request(base + '/hyperion/models/api/' + kind, { method: kind === 'catalogue' ? 'GET' : 'POST', body: kind === 'catalogue' ? undefined : body, timeout: 120000 });
 }
 
-module.exports = { run, chat, site, request, openaiUrl, setApi, aegis, aegisRun, aegisChat, HeliosError };
+/**
+ * peachytime: wake your own endpoints before you need them (a session opens, so they load while you type). Each gets a
+ * small job, {do: "peachytime", hold}: Hyperion's workers load at once and stay awake up to `hold` seconds, or until
+ * they've answered you. (RunPod's own vLLM worker doesn't know it, but the job still starts a worker.) Doesn't wait.
+ */
+async function wake(cfg, which = ['hyperion', 'phaethon'], hold = 180) {
+  const out = {};
+  for (const w of which) {
+    const ep = cfg.endpoints[w];
+    if (!ep || !cfg.key) { out[w] = 'not set up'; continue; }
+    try {
+      const r = await request(API.replace('%s', ep) + '/run', { method: 'POST', key: cfg.key, timeout: 20000,
+        body: { input: { do: 'peachytime', hold: w === 'hyperion' ? 0 : hold } } });
+      out[w] = r.id ? 'waking' : 'not taken';
+    } catch (e) { out[w] = e.message; }
+  }
+  return out;
+}
+
+/** peachytime on Aegis: the gateway wakes Kimi K3 (and the coder) ahead, once, minding the month's budget. */
+async function aegisWake(cfg, model = 'all', hold = 180) {
+  const d = await aegis(cfg, 'POST', 'peachytime', { model, hold }, { wait: 0 });
+  return d.models || {};
+}
+
+module.exports = { run, chat, site, request, openaiUrl, setApi, aegis, aegisRun, aegisChat, wake, aegisWake, HeliosError };

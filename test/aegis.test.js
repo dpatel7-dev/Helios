@@ -211,3 +211,35 @@ test('Kimi K3 queued: Helios checks the job, asks again once if it fails, and sa
     assert.strictEqual(log.filter((l) => l.startsWith('POST')).length, 2);
   } finally { g.close(); }
 });
+
+test('peachytime: Helios wakes the models ahead, on Aegis and on your own endpoints', async () => {
+  const seen = [];
+  const g = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => {
+      seen.push([req.method, req.url, b ? JSON.parse(b) : null, req.headers.authorization]);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.url === '/aegis/v1/peachytime') return res.end(JSON.stringify({ models: { 'phaethon-aegis': { state: 'woken', note: "it's loading now" } }, hold: 180 }));
+      res.end(JSON.stringify({ id: 'wake-1', status: 'IN_QUEUE' }));
+    });
+  });
+  await new Promise((r) => g.listen(0, '127.0.0.1', r));
+  try {
+    const api = require('../src/api');
+    const base = 'http://127.0.0.1:' + g.address().port;
+    const cfg = { ...config.load(), site: base, aegis: KEY, key: 'rp_key', endpoints: { hyperion: 'ephyp', phaethon: 'ephae', code: '' } };
+    const a = await api.aegisWake(cfg, 'all', 300);
+    assert.strictEqual(a['phaethon-aegis'].state, 'woken');
+    assert.deepStrictEqual(seen[0].slice(0, 3), ['POST', '/aegis/v1/peachytime', { model: 'all', hold: 300 }]);
+    assert.strictEqual(seen[0][3], 'Bearer ' + KEY);
+    api.setApi(base + '/v2/%s');
+    const w = await api.wake(cfg, ['hyperion', 'phaethon', 'code'], 120);
+    assert.deepStrictEqual(w, { hyperion: 'waking', phaethon: 'waking', code: 'not set up' });
+    assert.deepStrictEqual(seen.slice(1).map((s) => [s[1], s[2].input]), [
+      ['/v2/ephyp/run', { do: 'peachytime', hold: 0 }], ['/v2/ephae/run', { do: 'peachytime', hold: 120 }]]);
+    assert.strictEqual(seen[1][3], 'Bearer rp_key');
+  } finally { g.close(); }
+  const config2 = require('../src/config');
+  assert.ok(config2.LINES.includes('aether') && config2.LINES.includes('aether-lts'));
+});
