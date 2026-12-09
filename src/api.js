@@ -79,7 +79,7 @@ async function chat(endpoint, key, messages, { tools, prefer = 'phaethon', think
 
 // ── Aegis: through the website's gateway, with your Aegis key ───────────────────────────────────────────────────
 /** One request to the Aegis gateway. On demand: while a model wakes (503 + Retry-After) it waits and asks again. */
-async function aegis(cfg, method, rest, body, { onWait, wait = 1500000 } = {}) {
+async function aegis(cfg, method, rest, body, { onWait, wait = 1500000, job = false } = {}) {
   if (!cfg.aegis) throw new HeliosError('No Aegis key yet. If you were given one: helios aegis');
   const url = cfg.site + '/aegis/v1/' + rest;
   const start = Date.now();
@@ -100,8 +100,9 @@ async function aegis(cfg, method, rest, body, { onWait, wait = 1500000 } = {}) {
       await sleep(1000 * Math.min(60, Number(res.headers.get('retry-after')) || 30));
       continue;
     }
+    if (res.status === 404 && job) throw Object.assign(new HeliosError('Aegis lost that answer'), { status: 404 });
     if (res.status === 404) throw new HeliosError('Aegis doesn\'t know that key (or it was changed). Ask for a new one, then: helios aegis');
-    if (!res.ok) throw new HeliosError(data.error || 'Aegis said ' + res.status);
+    if (!res.ok) throw Object.assign(new HeliosError(data.error || 'Aegis said ' + res.status), { status: res.status });
     return data;
   }
 }
@@ -121,11 +122,40 @@ async function aegisRun(cfg, input, { onWait, timeout = 600000 } = {}) {
   return out;
 }
 
-/** Phaethon-Aegis (or Phaethon-Code-Aegis): the reply message. */
-async function aegisChat(cfg, messages, { tools, model = 'phaethon-aegis', most = 4096, onWait } = {}) {
+/**
+ * Phaethon-Aegis (or Phaethon-Code-Aegis): the reply message.
+ * Kimi K3 only runs while it's answering, so the gateway may hand back a job (202) instead of the answer: this checks
+ * it until it's done. A job that failed or got lost is asked again from the start, once. quick: false asks for Kimi K3
+ * itself, never the quick stand-in.
+ */
+async function aegisChat(cfg, messages, { tools, model = 'phaethon-aegis', most = 4096, onWait, quick, timeout = 1500000 } = {}) {
   const body = { model, messages, max_tokens: most };
   if (tools && tools.length) Object.assign(body, { tools, tool_choice: 'auto' });
-  const d = await aegis(cfg, 'POST', 'chat/completions', body, { onWait });
+  if (quick === false) body.quick = false;
+  const start = Date.now();
+  let again = 1, d;
+  for (;;) {
+    try {
+      d = await aegis(cfg, 'POST', 'chat/completions', body, { onWait });
+      while (d && d.object === 'chat.completion.job' && d.poll) {
+        if (Date.now() - start > timeout) {
+          throw new HeliosError('Kimi K3 still hasn\'t answered after ' + Math.round((Date.now() - start) / 60000) + ' minutes. Try again later.');
+        }
+        if (onWait) onWait(d.warming ? 'waking' : 'working', Date.now() - start);
+        await sleep(1000 * Math.min(30, Math.max(1, Number(d.retry) || 10)));
+        d = await aegis(cfg, 'GET', String(d.poll).replace(/^.*\/aegis\/v1\//, ''), undefined, { onWait, job: true });
+      }
+      break;
+    } catch (e) {
+      if (again > 0 && (e.status === 502 || e.status === 404) && Date.now() - start < timeout) {
+        again--;
+        if (onWait) onWait('again', Date.now() - start);
+        continue;
+      }
+      throw e;
+    }
+  }
+  if (d.served_by && onWait) onWait('quick', d.served_by);
   const msg = (d.choices && d.choices[0] && d.choices[0].message) || {};
   msg.content = String(msg.content || '').replace(/<think>[\s\S]*?<\/think>\s*/g, '').trim();
   return msg;
@@ -136,4 +166,29 @@ async function site(base, kind, body) {
   return request(base + '/hyperion/models/api/' + kind, { method: kind === 'catalogue' ? 'GET' : 'POST', body: kind === 'catalogue' ? undefined : body, timeout: 120000 });
 }
 
-module.exports = { run, chat, site, request, openaiUrl, setApi, aegis, aegisRun, aegisChat, HeliosError };
+/**
+ * peachytime: wake your own endpoints before you need them (a session opens, so they load while you type). Each gets a
+ * small job, {do: "peachytime", hold}: Hyperion's workers load at once and stay awake up to `hold` seconds, or until
+ * they've answered you. (RunPod's own vLLM worker doesn't know it, but the job still starts a worker.) Doesn't wait.
+ */
+async function wake(cfg, which = ['hyperion', 'phaethon'], hold = 180) {
+  const out = {};
+  for (const w of which) {
+    const ep = cfg.endpoints[w];
+    if (!ep || !cfg.key) { out[w] = 'not set up'; continue; }
+    try {
+      const r = await request(API.replace('%s', ep) + '/run', { method: 'POST', key: cfg.key, timeout: 20000,
+        body: { input: { do: 'peachytime', hold: w === 'hyperion' ? 0 : hold } } });
+      out[w] = r.id ? 'waking' : 'not taken';
+    } catch (e) { out[w] = e.message; }
+  }
+  return out;
+}
+
+/** peachytime on Aegis: the gateway wakes Kimi K3 (and the coder) ahead, once, minding the month's budget. */
+async function aegisWake(cfg, model = 'all', hold = 180) {
+  const d = await aegis(cfg, 'POST', 'peachytime', { model, hold }, { wait: 0 });
+  return d.models || {};
+}
+
+module.exports = { run, chat, site, request, openaiUrl, setApi, aegis, aegisRun, aegisChat, wake, aegisWake, HeliosError };

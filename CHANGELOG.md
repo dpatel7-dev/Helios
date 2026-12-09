@@ -8,6 +8,11 @@
 - Aegis: if you were given an Aegis key, `helios aegis` once, then `helios --line aegis`. Phaethon-Aegis works like an
   agent with Hyperion's models and your connectors as its tools. The first answer after a quiet spell waits while the
   model wakes up (on demand), and Helios tells you so.
+- Aegis's Kimi K3 only runs while it's answering: when the gateway hands back a job instead of the answer, Helios
+  checks it until it's done, asks once more if it failed, and says when a quick stand-in model answered.
+- peachytime: as a chat opens, Helios wakes the models it will use (on Aegis, Kimi K3; on your own endpoints,
+  hyperion and Phaethon), so they load while you type. `helios wake` does it any time. And the Aether and
+  Aether-LTS lines, once they're trained (`--line aether`).
 
 ## 1.0.0
 - The first Helios: every Hyperion model in one place. Talk to Phaethon-Nyx and it calls Kepler, Hermes and

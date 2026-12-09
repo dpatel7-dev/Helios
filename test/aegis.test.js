@@ -168,3 +168,78 @@ test('a wrong or changed Aegis key is told plainly', async () => {
     await assert.rejects(api.aegis(cfg, 'GET', 'models'), /doesn't know that key/);
   } finally { g.close(); }
 });
+
+test('Kimi K3 queued: Helios checks the job, asks again once if it fails, and says who answered', async () => {
+  const log = [];
+  let posts = 0, polls = 0, phase = 1, quickSent;
+  const g = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => {
+      const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      log.push(req.method + ' ' + req.url);
+      const job = (id) => send(202, { id, object: 'chat.completion.job', status: 'in_queue', poll: '/aegis/v1/chat/jobs/' + id, retry: 1, warming: true });
+      if (req.method === 'POST' && req.url === '/aegis/v1/chat/completions') {
+        posts++;
+        quickSent = JSON.parse(b).quick;
+        return job('k3-job-' + posts);
+      }
+      if (req.url === '/aegis/v1/chat/jobs/k3-job-1' || phase === 2) return send(502, { error: 'Kimi K3 failed this one: try again.' });
+      if (req.url === '/aegis/v1/chat/jobs/k3-job-2') {
+        polls++;
+        if (polls < 2) return job('k3-job-2');
+        return send(200, { choices: [{ message: { role: 'assistant', content: '<think>hm</think>Done: 42.' } }], served_by: 'Kimi K3' });
+      }
+      return send(404, { error: 'Not here.' });
+    });
+  });
+  await new Promise((r) => g.listen(0, '127.0.0.1', r));
+  try {
+    const api = require('../src/api');
+    const cfg = { ...config.load(), site: 'http://127.0.0.1:' + g.address().port, aegis: KEY };
+    const states = [];
+    const msg = await api.aegisChat(cfg, [{ role: 'user', content: 'six times seven?' }], { onWait: (s, x) => states.push(s === 'quick' ? 'quick:' + x : s) });
+    assert.strictEqual(msg.content, 'Done: 42.');
+    assert.deepStrictEqual(log, ['POST /aegis/v1/chat/completions', 'GET /aegis/v1/chat/jobs/k3-job-1', 'POST /aegis/v1/chat/completions',
+      'GET /aegis/v1/chat/jobs/k3-job-2', 'GET /aegis/v1/chat/jobs/k3-job-2']);
+    assert.ok(states.includes('waking') && states.includes('again') && states.includes('quick:Kimi K3'));
+    assert.strictEqual(quickSent, undefined);
+    // a second failure is told plainly, not retried for ever; quick: false is passed on
+    phase = 2; posts = 0; log.length = 0;
+    await assert.rejects(api.aegisChat(cfg, [{ role: 'user', content: 'x' }], { quick: false }), /failed this one/);
+    assert.strictEqual(quickSent, false);
+    assert.strictEqual(log.filter((l) => l.startsWith('POST')).length, 2);
+  } finally { g.close(); }
+});
+
+test('peachytime: Helios wakes the models ahead, on Aegis and on your own endpoints', async () => {
+  const seen = [];
+  const g = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => {
+      seen.push([req.method, req.url, b ? JSON.parse(b) : null, req.headers.authorization]);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.url === '/aegis/v1/peachytime') return res.end(JSON.stringify({ models: { 'phaethon-aegis': { state: 'woken', note: "it's loading now" } }, hold: 180 }));
+      res.end(JSON.stringify({ id: 'wake-1', status: 'IN_QUEUE' }));
+    });
+  });
+  await new Promise((r) => g.listen(0, '127.0.0.1', r));
+  try {
+    const api = require('../src/api');
+    const base = 'http://127.0.0.1:' + g.address().port;
+    const cfg = { ...config.load(), site: base, aegis: KEY, key: 'rp_key', endpoints: { hyperion: 'ephyp', phaethon: 'ephae', code: '' } };
+    const a = await api.aegisWake(cfg, 'all', 300);
+    assert.strictEqual(a['phaethon-aegis'].state, 'woken');
+    assert.deepStrictEqual(seen[0].slice(0, 3), ['POST', '/aegis/v1/peachytime', { model: 'all', hold: 300 }]);
+    assert.strictEqual(seen[0][3], 'Bearer ' + KEY);
+    api.setApi(base + '/v2/%s');
+    const w = await api.wake(cfg, ['hyperion', 'phaethon', 'code'], 120);
+    assert.deepStrictEqual(w, { hyperion: 'waking', phaethon: 'waking', code: 'not set up' });
+    assert.deepStrictEqual(seen.slice(1).map((s) => [s[1], s[2].input]), [
+      ['/v2/ephyp/run', { do: 'peachytime', hold: 0 }], ['/v2/ephae/run', { do: 'peachytime', hold: 120 }]]);
+    assert.strictEqual(seen[1][3], 'Bearer rp_key');
+  } finally { g.close(); }
+  const config2 = require('../src/config');
+  assert.ok(config2.LINES.includes('aether') && config2.LINES.includes('aether-lts'));
+});

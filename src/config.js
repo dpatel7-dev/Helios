@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 
 const DEFAULT_SITE = 'https://djp7.pythonanywhere.com';
-const LINES = ['primal', 'nyx', 'aegis'];        // (aegis: only with an Aegis key)
+const LINES = ['primal', 'nyx', 'aether', 'aether-lts', 'aegis'];   // (aegis: only with an Aegis key; aether once it's trained)
 const AEGIS_KEY = /^aeg_[a-z0-9]{8}_[A-Za-z0-9_-]{43}$/;
 const home = () => process.env.HELIOS_HOME || path.join(os.homedir(), '.helios');
 const file = () => path.join(home(), 'config.json');

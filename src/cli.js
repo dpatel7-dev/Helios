@@ -17,6 +17,7 @@ const HELP = `
   ${L.bold('helios')} "a question"                   one answer
   ${L.bold('helios setup')}                          your RunPod API key and endpoints, once
   ${L.bold('helios models')}                         every model of every line, and what your endpoint has
+  ${L.bold('helios wake')} [--line aegis] [--hold 300]  peachytime: wake the models now, so they're ready when you ask
 
   Call one model yourself:
   ${L.name('kepler', 'helios kepler ask')} "Dinner was $84.50 plus 18%, split 3 ways?"   [--table sales.csv]
@@ -45,7 +46,7 @@ const HELP = `
 `;
 
 // ── the command line ────────────────────────────────────────────────────────────────────────────────────
-const VALUED = ['line', 'seed', 'fleet', 'table', 'at', 'add', 'late', 'like', 'made-up', 'wind', 'header'];
+const VALUED = ['hold', 'line', 'seed', 'fleet', 'table', 'at', 'add', 'late', 'like', 'made-up', 'wind', 'header'];
 
 function parse(argv) {
   const o = { _: [], late: [] };
@@ -311,9 +312,13 @@ async function connectorsFor(line, quiet) {
 }
 
 function wakeNote() {
-  let said = false;
-  return (state) => {
-    if (state === 'waking' && !said) { said = true; console.log(L.dim('  The model is waking up (on demand): the first answer after a quiet spell takes 10-20 minutes…')); }
+  const said = new Set();
+  const once = (k, text) => { if (!said.has(k)) { said.add(k); console.log(L.dim(text)); } };
+  return (state, extra) => {
+    if (state === 'waking') once('waking', '  The model is waking up (it only runs while it\'s answering): the first answer after a quiet spell takes a few minutes…');
+    if (state === 'working') once('working', '  Still working on it (a long answer)…');
+    if (state === 'again') once('again', '  That try failed: asking again…');
+    if (state === 'quick') once('quick:' + extra, '  (answered by ' + extra + ')');
   };
 }
 
@@ -342,12 +347,23 @@ async function once(cfg, o, text) {
   return '\n' + L.name('phaethon', '  Helios:') + '\n' + indent(reply);
 }
 
+/** peachytime as a session opens: wake the models it'll use, and say so once. Never holds anything up. */
+function peachy(cfg, line, hold = 180) {
+  const done = line === 'aegis' ? api.aegisWake(cfg, 'all', hold) : api.wake(cfg, ['hyperion', 'phaethon'], hold);
+  return done.then((r) => {
+    const waking = Object.values(r).some((v) => v === 'waking' || v === 'woken' || (v && (v.state === 'woken' || v.state === 'waking')));
+    if (waking) console.log(L.dim('  (peachytime: ' + (line === 'aegis' ? 'Kimi K3' : 'the models') + ' are waking up while you type)'));
+    return r;
+  }).catch(() => ({}));
+}
+
 async function talk(cfg, o) {
   let line = o.line || cfg.line, think = !!o.think;
   const ready = line === 'aegis' ? !!cfg.aegis : !!cfg.endpoints.phaethon;
   console.log(L.header(ready ? 'Ask anything. /help for the commands, /quit to leave.' + (line === 'aegis' ? '  (Aegis)' : '')
     : 'Not set up yet: run helios setup (or call a model: helios --help)'));
   if (!ready) return 1;
+  peachy(cfg, line);                                    // (no waiting: the models load while you type)
   const connectors = await connectorsFor(line);
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: L.fg(L.SUN, '  › ') });
   const ask_ = asker(rl);
@@ -397,6 +413,13 @@ async function main(argv) {
     if (first === 'setup') return await setup();
     if (first === 'aegis') return await aegisSetup();
     if (first === 'mcp') return await mcpCommand(o);
+    if (first === 'wake') {
+      const line = o.line || cfg.line, hold = Math.max(0, Math.min(Number(o.hold || 180), 900));
+      const r = line === 'aegis' ? await api.aegisWake(cfg, o._[1] || 'all', hold) : await api.wake(cfg, ['hyperion', 'phaethon', 'code'], hold);
+      if (o.json) { console.log(JSON.stringify(r, null, 1)); return 0; }
+      Object.entries(r).forEach(([k, v]) => console.log('  ' + k.padEnd(20) + L.dim(typeof v === 'string' ? v : v.state + ': ' + v.note)));
+      return 0;
+    }
     if (first === 'models' || first === 'list') {
       const d = cfg.endpoints.hyperion && cfg.key ? await api.run(cfg.endpoints.hyperion, cfg.key, { do: 'list' }, { onWait: waiting() }) : null;
       if (o.json) { console.log(JSON.stringify(d || await api.site(cfg.site, 'catalogue'), null, 1)); return 0; }
