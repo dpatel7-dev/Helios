@@ -9,6 +9,7 @@ const agent = require('./agent');
 const M = require('./models');
 const L = require('./look');
 const { readCsv } = require('./files');
+const mcp = require('./mcp');
 const VERSION = require('../package.json').version;
 
 const HELP = `
@@ -31,13 +32,20 @@ const HELP = `
   ${L.name('code', 'helios code')} "a question"                        Phaethon Code (to change a project: Phaethon Code's coder.py --runpod)
   helios call DO '{"key": "value"}'               any request to your hyperion endpoint
 
-  --line nyx | primal   which line (Nyx unless you change it)     --json   the answer as JSON     --think   let Phaethon think first
+  Aegis (if you were given a key):
+  ${L.bold('helios aegis')}                          paste your Aegis key, once; then ${L.bold('helios --line aegis')}
+  Connectors (MCP servers: Phaethon uses their tools; anything that changes something asks you first):
+  ${L.bold('helios mcp add')} NAME -- COMMAND ARGS...       a server on this computer
+  ${L.bold('helios mcp add')} NAME https://... [--header "Authorization: Bearer ..."]   one on the web
+  ${L.bold('helios mcp list')}  ·  ${L.bold('helios mcp remove')} NAME
+
+  --line nyx | primal | aegis   which line (Nyx unless you change it)     --json   the answer as JSON     --think   let Phaethon think first
 
   Helios only reads the .csv files you name, in this folder (or below it), and sends them only to your own endpoint.
 `;
 
 // ── the command line ────────────────────────────────────────────────────────────────────────────────────
-const VALUED = ['line', 'seed', 'fleet', 'table', 'at', 'add', 'late', 'like', 'made-up', 'wind'];
+const VALUED = ['line', 'seed', 'fleet', 'table', 'at', 'add', 'late', 'like', 'made-up', 'wind', 'header'];
 
 function parse(argv) {
   const o = { _: [], late: [] };
@@ -48,7 +56,9 @@ function parse(argv) {
     if (m && VALUED.includes(m[1])) {
       const v = m[2] !== undefined ? m[2] : argv[++i];
       if (v === undefined) throw new Error('--' + m[1] + ' needs a value');
-      if (m[1] === 'late') o.late.push(v); else o[m[1]] = v;
+      if (m[1] === 'late') o.late.push(v);
+      else if (m[1] === 'header') (o.headers = o.headers || []).push(v);
+      else o[m[1]] = v;
     } else if (m) o[m[1]] = true;
     else if (a === '-h') o.help = true;
     else o._.push(a);
@@ -235,6 +245,78 @@ async function setup() {
   return 0;
 }
 
+// ── Aegis and connectors ────────────────────────────────────────────────────────────────────────────────
+async function aegisSetup() {
+  const cfg = config.load();
+  console.log(L.header('Aegis: paste the key you were given (it starts aeg_)'));
+  console.log(L.dim('  It\'s kept in ' + config.file() + ', readable by you only. Nothing shows while you paste.\n'));
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const key = (await ask(rl, '  Aegis key ' + L.dim('[' + config.masked(cfg.aegis) + ']') + ': ', { hidden: true })) || cfg.aegis;
+    if (!config.AEGIS_KEY.test(key || '')) { console.log(L.fg('#ff7a7a', '  That isn\'t an Aegis key (aeg_…, 56 characters).')); return 1; }
+    const d = await api.aegis({ ...cfg, aegis: key }, 'GET', 'models');
+    config.save({ aegis: key });
+    console.log('\n  ' + L.fg('#8fd16a', 'Welcome, ' + ((d.you && d.you.name) || 'in') + '.') + L.dim('  Yours: ' + (d.data || []).map((m) => m.id).join(', ')
+      + (d.you ? ' · ' + d.you.today + ' of ' + d.you.per_day + ' today' : '')));
+    console.log('  Now: ' + L.bold('helios --line aegis') + L.dim(' (the first answer after a quiet spell waits while the model wakes up)') + '\n');
+    return 0;
+  } finally { rl.close(); }
+}
+
+async function mcpCommand(o) {
+  const [, what, name] = o._;
+  if (what === 'add') {
+    const rest = o._.slice(3);
+    const url = rest[0] && /^https?:\/\//.test(rest[0]) ? rest[0] : null;
+    const headers = {};
+    for (const h of o.headers || []) { const i = h.indexOf(':'); if (i > 0) headers[h.slice(0, i).trim()] = h.slice(i + 1).trim(); }
+    mcp.add(name || '', url ? { url, headers } : { command: rest[0], args: rest.slice(1) });
+    const c = await new mcp.Connectors().start([name]);
+    try {
+      if (c.problems.length) { console.log(L.fg('#ff7a7a', '  Added, but it didn\'t start: ' + c.problems[0])); return 1; }
+      console.log('  ' + L.fg('#8fd16a', 'Added ' + name) + L.dim(': ' + c.tools.length + ' tools (' + c.tools.map((t) => t.function.name.split('__')[1]).slice(0, 8).join(', ')
+        + (c.tools.length > 8 ? ', …' : '') + ')'));
+      return 0;
+    } finally { c.close(); }
+  }
+  if (what === 'remove') { console.log(mcp.remove(name) ? '  Removed ' + name + '.' : '  There\'s no connector called ' + name + '.'); return 0; }
+  const d = mcp.read();
+  const names = Object.keys(d.servers || {});
+  if (!names.length) { console.log(L.dim('  No connectors yet. helios mcp add NAME -- COMMAND ...  or  helios mcp add NAME https://...')); return 0; }
+  for (const n of names) {
+    const sp = d.servers[n];
+    console.log('  ' + L.bold(n.padEnd(14)) + L.dim(sp.url ? sp.url + (Object.keys(sp.headers || {}).length ? ' (with a header)' : '') : [sp.command, ...(sp.args || [])].join(' ')));
+  }
+  if ((d.allow || []).length) console.log(L.dim('  Always allowed: ' + d.allow.join(', ')));
+  return 0;
+}
+
+/** The person decides a tool that would change something: yes, no, or always (for that tool). */
+function asker(rl) {
+  return async (name, args) => {
+    if (!process.stdin.isTTY) return 'no';
+    const short = JSON.stringify(args);
+    console.log('  ' + L.fg(L.SUN, '? ') + L.bold(name) + L.dim(' ' + (short.length > 200 ? short.slice(0, 197) + '…' : short)));
+    const a = (await new Promise((resolve) => rl.question('    Allow it? ' + L.dim('[y]es / [n]o / [a]lways for this tool') + ' ', resolve))).trim().toLowerCase();
+    return a.startsWith('a') ? 'always' : a.startsWith('y') ? 'yes' : 'no';
+  };
+}
+
+async function connectorsFor(line, quiet) {
+  if (!Object.keys(mcp.read().servers || {}).length) return null;
+  const c = await new mcp.Connectors().start();
+  if (!quiet && c.problems.length) c.problems.forEach((p) => console.log(L.fg('#ff7a7a', '  connector: ' + p)));
+  if (!quiet && c.tools.length) console.log(L.dim('  Connectors: ' + Object.keys(c.servers).join(', ') + ' (' + c.tools.length + ' tools)'));
+  return c;
+}
+
+function wakeNote() {
+  let said = false;
+  return (state) => {
+    if (state === 'waking' && !said) { said = true; console.log(L.dim('  The model is waking up (on demand): the first answer after a quiet spell takes 10-20 minutes…')); }
+  };
+}
+
 // ── talking ─────────────────────────────────────────────────────────────────────────────────────────────
 const TOOL_FAMILY = { look: 'kepler', calc: 'kepler', portfolio: 'kepler', plan_deliveries: 'orion', plan_jobs: 'orion',
   home_decision: 'hermes', charge_plan: 'hermes', building_plan: 'hermes' };
@@ -249,16 +331,27 @@ function onTool(name, args, answer) {
 
 async function once(cfg, o, text) {
   const history = [];
-  const reply = await agent.turn(cfg, history, text, { line: o.line || cfg.line, think: !!o.think, onTool: o.json ? () => {} : onTool });
+  const connectors = await connectorsFor(o.line || cfg.line, o.json);
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  let reply;
+  try {
+    reply = await agent.turn(cfg, history, text, { line: o.line || cfg.line, think: !!o.think, onTool: o.json ? () => {} : onTool,
+      connectors, ask: asker(rl), onWait: o.json ? null : wakeNote() });
+  } finally { rl.close(); if (connectors) connectors.close(); }
   if (o.json) return JSON.stringify({ reply, history }, null, 1);
   return '\n' + L.name('phaethon', '  Helios:') + '\n' + indent(reply);
 }
 
 async function talk(cfg, o) {
   let line = o.line || cfg.line, think = !!o.think;
-  console.log(L.header(cfg.endpoints.phaethon ? 'Ask anything. /help for the commands, /quit to leave.' : 'Not set up yet: run helios setup (or call a model: helios --help)'));
-  if (!cfg.endpoints.phaethon) return 1;
+  const ready = line === 'aegis' ? !!cfg.aegis : !!cfg.endpoints.phaethon;
+  console.log(L.header(ready ? 'Ask anything. /help for the commands, /quit to leave.' + (line === 'aegis' ? '  (Aegis)' : '')
+    : 'Not set up yet: run helios setup (or call a model: helios --help)'));
+  if (!ready) return 1;
+  const connectors = await connectorsFor(line);
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: L.fg(L.SUN, '  › ') });
+  const ask_ = asker(rl);
+  const onWait = wakeNote();
   let history = [];
   rl.prompt();
   for await (const raw of rl) {
@@ -268,16 +361,17 @@ async function talk(cfg, o) {
       const [cmd, ...rest] = text.slice(1).split(/\s+/);
       if (cmd === 'quit' || cmd === 'exit' || cmd === 'q') break;
       else if (cmd === 'new') { history = []; console.log(L.dim('  A fresh start.')); }
-      else if (cmd === 'line' && config.LINES.includes(rest[0])) { line = rest[0]; history = []; console.log(L.dim('  Now: the ' + line + ' line.')); }
+      else if (cmd === 'line' && config.LINES.includes(rest[0]) && (rest[0] !== 'aegis' || cfg.aegis)) { line = rest[0]; history = []; console.log(L.dim('  Now: the ' + line + ' line.')); }
+      else if (cmd === 'mcp') console.log(L.dim('  ' + (connectors ? Object.keys(connectors.servers).join(', ') + ': ' + connectors.tools.map((t) => t.function.name).join(', ') : 'No connectors (helios mcp add …).')));
       else if (cmd === 'think') { think = rest[0] !== 'off'; console.log(L.dim('  Thinking first: ' + (think ? 'on' : 'off'))); }
       else if (['kepler', 'hermes', 'orion', 'sim', 'phaethon', 'code'].includes(cmd)) {
         try { console.log(await direct(cfg, { ...parse(rest), line, _: [cmd, ...parse(rest)._] })); } catch (e) { console.log(L.fg('#ff7a7a', '  ' + e.message)); }
-      } else console.log(L.dim('  /new  start again · /line nyx|primal · /think on|off · /kepler … /hermes … /orion … /sim …  call one model · /quit'));
+      } else console.log(L.dim('  /new  start again · /line nyx|primal|aegis · /think on|off · /mcp  your connectors · /kepler … /hermes … /orion … /sim …  call one model · /quit'));
       rl.prompt();
       continue;
     }
     try {
-      const reply = await agent.turn(cfg, history, text, { line, think, onTool });
+      const reply = await agent.turn(cfg, history, text, { line, think, onTool, connectors, ask: ask_, onWait });
       console.log('\n' + indent(reply) + '\n');
     } catch (e) {
       console.log(L.fg('#ff7a7a', '  ' + e.message));
@@ -286,6 +380,7 @@ async function talk(cfg, o) {
     rl.prompt();
   }
   rl.close();
+  if (connectors) connectors.close();
   return 0;
 }
 
@@ -296,9 +391,12 @@ async function main(argv) {
   if (o.help || o._[0] === 'help') { console.log(L.header('version ' + VERSION) + HELP); return 0; }
   if (o.line && !config.LINES.includes(o.line)) { console.error('  --line: ' + config.LINES.join(' or ')); return 2; }
   const cfg = config.load();
+  if (o.line === 'aegis' && !cfg.aegis) { console.error('  The Aegis line needs an Aegis key: helios aegis'); return 2; }
   const first = o._[0];
   try {
     if (first === 'setup') return await setup();
+    if (first === 'aegis') return await aegisSetup();
+    if (first === 'mcp') return await mcpCommand(o);
     if (first === 'models' || first === 'list') {
       const d = cfg.endpoints.hyperion && cfg.key ? await api.run(cfg.endpoints.hyperion, cfg.key, { do: 'list' }, { onWait: waiting() }) : null;
       if (o.json) { console.log(JSON.stringify(d || await api.site(cfg.site, 'catalogue'), null, 1)); return 0; }

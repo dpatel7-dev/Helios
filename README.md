@@ -85,6 +85,31 @@ private copy (nothing outside your home folder changes, no password).
 The CSV files look the same as each model's own (Orion's `examples/repairs/` in its repo, for instance: jobs
 with `job, minutes, skill, from, to, priority, after, lat, lon`, people with `name, skills, start, end`).
 
+## Connectors (MCP)
+
+Connect your own tools (files, GitHub, a calendar, a database: any MCP server), and Phaethon can use them:
+
+```
+helios mcp add files -- npx -y @modelcontextprotocol/server-filesystem ~/Documents
+helios mcp add github https://api.githubcopilot.com/mcp/ --header "Authorization: Bearer YOUR_TOKEN"
+helios mcp list
+```
+
+A tool that only reads runs straight away. Anything that could change something (writing a file, opening an issue,
+adding an event) asks you first: **y**es, **n**o, or **a**lways for that tool. With no one at the keyboard, the
+answer is no. The connectors are kept in `~/.helios/mcp.json`, readable by you only. `helios mcp remove NAME` takes
+one away.
+
+## Aegis
+
+If you were given an Aegis key:
+
+1. `helios aegis`, then paste the key (nothing shows while you paste, which is normal).
+2. `helios --line aegis`, and talk.
+
+The first answer after a quiet spell can take 10-20 minutes while the model wakes up. After that, answers come
+straight away.
+
 ## Your files
 
 Helios only reads the `.csv` files a request names, only inside the folder you started it in (or below it),
