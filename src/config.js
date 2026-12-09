@@ -1,14 +1,16 @@
 'use strict';
 // Helios's settings: your RunPod API key and your three endpoints, kept in ~/.helios/config.json, readable by you
 // only. Environment variables win over the file (RUNPOD_API_KEY, HELIOS_HYPERION, HELIOS_PHAETHON, HELIOS_CODE,
-// HELIOS_SITE, HELIOS_LINE), so a script or a company's server can use Helios without the file.
+// HELIOS_SITE, HELIOS_LINE, AEGIS_KEY), so a script or a company's server can use Helios without the file.
+// An Aegis key (helios aegis) adds the Aegis line: it goes through the website's Aegis gateway, not your RunPod.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 const DEFAULT_SITE = 'https://djp7.pythonanywhere.com';
-const LINES = ['primal', 'nyx'];
+const LINES = ['primal', 'nyx', 'aegis'];        // (aegis: only with an Aegis key)
+const AEGIS_KEY = /^aeg_[a-z0-9]{8}_[A-Za-z0-9_-]{43}$/;
 const home = () => process.env.HELIOS_HOME || path.join(os.homedir(), '.helios');
 const file = () => path.join(home(), 'config.json');
 
@@ -30,7 +32,9 @@ function load() {
   const ep = f.endpoints || {};
   const env = process.env;
   const line = String(env.HELIOS_LINE || f.line || 'nyx').toLowerCase();
+  const aegis = env.AEGIS_KEY || f.aegis || '';
   return {
+    aegis: AEGIS_KEY.test(aegis) ? aegis : '',
     key: env.RUNPOD_API_KEY || f.key || '',
     endpoints: {
       hyperion: env.HELIOS_HYPERION || ep.hyperion || '',
@@ -38,7 +42,7 @@ function load() {
       code: env.HELIOS_CODE || ep.code || '',
     },
     site: (env.HELIOS_SITE || f.site || hub() || DEFAULT_SITE).replace(/\/+$/, ''),
-    line: LINES.includes(line) ? line : 'nyx',
+    line: LINES.includes(line) && (line !== 'aegis' || AEGIS_KEY.test(aegis)) ? line : 'nyx',
   };
 }
 
@@ -70,4 +74,4 @@ function masked(key) {
   return key.length <= 10 ? '•'.repeat(key.length) : key.slice(0, 4) + '…' + key.slice(-4);
 }
 
-module.exports = { load, save, endpointId, masked, file, home, LINES, DEFAULT_SITE };
+module.exports = { load, save, endpointId, masked, file, home, LINES, DEFAULT_SITE, AEGIS_KEY };

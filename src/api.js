@@ -77,9 +77,63 @@ async function chat(endpoint, key, messages, { tools, prefer = 'phaethon', think
   return msg;
 }
 
+// ── Aegis: through the website's gateway, with your Aegis key ───────────────────────────────────────────────────
+/** One request to the Aegis gateway. On demand: while a model wakes (503 + Retry-After) it waits and asks again. */
+async function aegis(cfg, method, rest, body, { onWait, wait = 1500000 } = {}) {
+  if (!cfg.aegis) throw new HeliosError('No Aegis key yet. If you were given one: helios aegis');
+  const url = cfg.site + '/aegis/v1/' + rest;
+  const start = Date.now();
+  for (;;) {
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), 300000);
+    let res;
+    try {
+      res = await fetch(url, { method, headers: { Authorization: 'Bearer ' + cfg.aegis, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body), signal: ac.signal });
+    } catch (e) {
+      throw new HeliosError(e.name === 'AbortError' ? 'no answer in time from Aegis' : "couldn't reach " + new URL(url).host);
+    } finally { clearTimeout(t); }
+    let data = {};
+    try { data = JSON.parse(await res.text() || '{}'); } catch { /* below */ }
+    if (res.status === 503 && data.warming && Date.now() - start < wait) {
+      if (onWait) onWait('waking', Date.now() - start);
+      await sleep(1000 * Math.min(60, Number(res.headers.get('retry-after')) || 30));
+      continue;
+    }
+    if (res.status === 404) throw new HeliosError('Aegis doesn\'t know that key (or it was changed). Ask for a new one, then: helios aegis');
+    if (!res.ok) throw new HeliosError(data.error || 'Aegis said ' + res.status);
+    return data;
+  }
+}
+
+/** A Hyperion job on Aegis (Kepler-, Hermes- and Orion-Aegis): like run(), through the gateway. */
+async function aegisRun(cfg, input, { onWait, timeout = 600000 } = {}) {
+  const start = Date.now();
+  let r = await aegis(cfg, 'POST', 'run', { input }, { onWait });
+  while (['IN_QUEUE', 'IN_PROGRESS'].includes(r.status)) {
+    if (Date.now() - start > timeout) throw new HeliosError('it took too long');
+    if (onWait) onWait(r.status, Date.now() - start);
+    await sleep(Math.min(5000, 500 + (Date.now() - start) / 10));
+    r = await aegis(cfg, 'GET', 'status/' + r.id);
+  }
+  const out = r.output !== undefined ? r.output : r;
+  if (out && out.error) throw new HeliosError(out.error);
+  return out;
+}
+
+/** Phaethon-Aegis (or Phaethon-Code-Aegis): the reply message. */
+async function aegisChat(cfg, messages, { tools, model = 'phaethon-aegis', most = 4096, onWait } = {}) {
+  const body = { model, messages, max_tokens: most };
+  if (tools && tools.length) Object.assign(body, { tools, tool_choice: 'auto' });
+  const d = await aegis(cfg, 'POST', 'chat/completions', body, { onWait });
+  const msg = (d.choices && d.choices[0] && d.choices[0].message) || {};
+  msg.content = String(msg.content || '').replace(/<think>[\s\S]*?<\/think>\s*/g, '').trim();
+  return msg;
+}
+
 /** The website's live demos (Primal, no key needed, a few an hour): hermes, orion, kepler, sim. */
 async function site(base, kind, body) {
   return request(base + '/hyperion/models/api/' + kind, { method: kind === 'catalogue' ? 'GET' : 'POST', body: kind === 'catalogue' ? undefined : body, timeout: 120000 });
 }
 
-module.exports = { run, chat, site, request, openaiUrl, setApi, HeliosError };
+module.exports = { run, chat, site, request, openaiUrl, setApi, aegis, aegisRun, aegisChat, HeliosError };

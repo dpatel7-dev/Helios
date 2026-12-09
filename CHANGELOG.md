@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+- Connectors: add MCP servers (`helios mcp add NAME -- COMMAND ...` for one on this computer, or
+  `helios mcp add NAME https://... --header "Authorization: Bearer ..."` for one on the web). Phaethon uses their
+  tools as `server__tool`. A tool that only reads runs straight away; anything that would change something asks you
+  first: yes, no, or always for that tool. `helios mcp list`, `helios mcp remove`, and `/mcp` while talking.
+- Aegis: if you were given an Aegis key, `helios aegis` once, then `helios --line aegis`. Phaethon-Aegis works like an
+  agent with Hyperion's models and your connectors as its tools. The first answer after a quiet spell waits while the
+  model wakes up (on demand), and Helios tells you so.
+
 ## 1.0.0
 - The first Helios: every Hyperion model in one place. Talk to Phaethon-Nyx and it calls Kepler, Hermes and
   Orion as it needs them (each call shown, with what came back), or call any one model yourself: Kepler's ask,
