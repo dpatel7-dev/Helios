@@ -203,3 +203,41 @@ rl.on('line', (ln) => {
   assert.strictEqual(again.json.text, 'saved: x | y');                                     // "always" was remembered
   assert.strictEqual((await appReq('/helios/local/connectors/call', { method: 'POST', body: { name: 'files__write', args: {} } })).status, 404);
 });
+
+test('a key from the backup website: it goes to the backup, and only a key from there', async () => {
+  const BKEY = 'hel_backup12_' + 'b'.repeat(43);
+  const hits = [];
+  const backup = http.createServer((q, r) => {
+    hits.push({ url: q.url, auth: q.headers.authorization });
+    const send = (code, o) => { r.writeHead(code, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(o)); };
+    if (q.headers.authorization !== 'Bearer ' + BKEY) return send(401, { error: 'That key isn\'t right.' });
+    if (q.url === '/helios/v1/me') return send(200, { today: 1, per_day: 100, models: [{ id: 'phaethon-nyx', kind: 'chat' }] });
+    send(404, { error: 'Not here.' });
+  });
+  await new Promise((r) => backup.listen(0, '127.0.0.1', r));
+  const there = 'http://127.0.0.1:' + backup.address().port;
+  try {
+    config.save({ site: base, key: '', endpoints: { hyperion: '', phaethon: '', code: '' } });
+    // the backup's key without its address: the main website doesn't know it, and the app says where to look
+    const lost = await appReq('/helios/local/settings', { method: 'POST', body: { helios: BKEY } });
+    assert.strictEqual(lost.status, 400);
+    assert.match(lost.json.error, /backup website/);
+    assert.strictEqual((await appReq('/helios/local/settings', { method: 'POST', body: { helios: BKEY, site: 'not a website' } })).status, 400);
+    assert.strictEqual((await appReq('/helios/local/settings', { method: 'POST', body: { helios: BKEY, site: there + '/helios/key' } })).status, 200);
+    assert.deepStrictEqual([config.load().helios, config.load().heliosSite, config.load().site], [BKEY, there, base]);   // (Aegis stays on the main one)
+    const me = await appReq('/helios/v1/me');
+    assert.deepStrictEqual([me.json.via, me.json.today, me.json.keyFrom], ['key', 1, new URL(there).host]);
+    assert.ok(hits.some((x) => x.url === '/helios/v1/me' && x.auth === 'Bearer ' + BKEY));
+    assert.strictEqual(api.viaKey(config.load()).site, there);
+    // a main-website key again: back to the main website
+    assert.strictEqual((await appReq('/helios/local/settings', { method: 'POST', body: { helios: KEY } })).status, 200);
+    assert.deepStrictEqual([config.load().helios, config.load().heliosSite], [KEY, base]);
+  } finally { backup.close(); }
+});
+
+test('a website\'s address from what was pasted: HTTPS, or this computer', () => {
+  assert.strictEqual(config.siteOf('dhruvbackup.pythonanywhere.com'), 'https://dhruvbackup.pythonanywhere.com');
+  assert.strictEqual(config.siteOf(' https://dhruvbackup.pythonanywhere.com/helios/key#key '), 'https://dhruvbackup.pythonanywhere.com');
+  assert.strictEqual(config.siteOf('http://127.0.0.1:8080/x'), 'http://127.0.0.1:8080');
+  for (const no of ['', 'hello', 'http://dhruvbackup.pythonanywhere.com', 'ftp://a.b', 'https://me:pw@a.b', 'javascript:alert(1)']) assert.strictEqual(config.siteOf(no), '', no);
+});

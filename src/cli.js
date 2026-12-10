@@ -17,6 +17,7 @@ const HELP = `
   ${L.bold('helios')} "a question"                   one answer
   ${L.bold('helios app')}                            the Helios app, in your browser (your files and connectors too)
   ${L.bold('helios login')}                          paste a free Helios key from the website (no RunPod of your own needed)
+  ${L.bold('helios login')} https://NAME.pythonanywhere.com   a key from the backup website (it works there only)
   ${L.bold('helios setup')}                          or: your own RunPod API key and endpoints, once
   ${L.bold('helios models')}                         every model of every line, and what your endpoint has
   ${L.bold('helios wake')} [--line aegis] [--hold 300]  peachytime: wake the models now, so they're ready when you ask
@@ -249,18 +250,41 @@ async function setup() {
 }
 
 // ── a Helios key, and the app ───────────────────────────────────────────────────────────────────────────
-async function login() {
+async function login(o = { _: [] }) {
   const cfg = config.load();
+  const given = o._[1];
+  let site = cfg.heliosSite;
+  if (given) {
+    site = config.siteOf(given);
+    if (!site) { console.log(L.fg('#ff7a7a', '  That isn\'t a website address. Like: helios login https://NAME.pythonanywhere.com')); return 2; }
+  }
+  const host = (s) => new URL(s).host;
   console.log(L.header('a Helios key: the website\'s models, free, with no RunPod of your own'));
-  console.log(L.dim('  Get one at ' + cfg.site + '/helios/key (sign in with your email, then Make a key).'));
+  console.log(L.dim('  Get one at ' + site + '/helios/key (sign in with your email, then Make a key).'));
+  if (!given) console.log(L.dim('  A key from the backup website? Then: helios login ITS-ADDRESS (the key page shows the whole line).'));
   console.log(L.dim('  It\'s kept in ' + config.file() + ', readable by you only. Nothing shows while you paste.\n'));
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   try {
     const key = (await ask(rl, '  Helios key ' + L.dim('[' + config.masked(cfg.helios) + ']') + ': ', { hidden: true })) || cfg.helios;
+    rl.resume();
     if (!config.HELIOS_KEY.test(key || '')) { console.log(L.fg('#ff7a7a', '  That isn\'t a Helios key (hel_…, 56 characters).')); return 1; }
-    const d = await api.aegis(api.viaKey({ ...cfg, helios: key }), 'GET', 'me', undefined, { wait: 0 });
-    config.save({ helios: key });
-    console.log('\n  ' + L.fg('#8fd16a', 'You\'re in' + (d.who && d.who.shown ? ', ' + d.who.shown : '') + '.') + L.dim('  ' + d.today + ' of ' + d.per_day + ' requests used today.'));
+    const me = (where) => api.aegis(api.viaKey({ ...cfg, helios: key, heliosSite: where }), 'GET', 'me', undefined, { wait: 0 });
+    let d;
+    try {
+      d = await me(site);
+    } catch (e) {
+      if (given || e.status !== 401) throw e;
+      // Not this website's key: maybe it was made on the backup website.
+      console.log(L.fg('#ff7a7a', '  ' + host(site) + ' doesn\'t know that key.'));
+      const other = await ask(rl, '  Was it made on another website, like the backup? Paste that website\'s address ' + L.dim('(Enter to stop)') + ': ');
+      if (!other) return 1;
+      site = config.siteOf(other);
+      if (!site) { console.log(L.fg('#ff7a7a', '  That isn\'t a website address. Like: https://NAME.pythonanywhere.com')); return 2; }
+      d = await me(site);
+    }
+    config.save({ helios: key, helios_site: site === cfg.site ? '' : site });
+    const from = site === cfg.site ? '' : L.dim('  (a key from ' + host(site) + ')');
+    console.log('\n  ' + L.fg('#8fd16a', 'You\'re in' + (d.who && d.who.shown ? ', ' + d.who.shown : '') + '.') + L.dim('  ' + d.today + ' of ' + d.per_day + ' requests used today.') + from);
     console.log('  Now: ' + L.bold('helios') + L.dim(' to talk here, or ') + L.bold('helios app') + L.dim(' for the app.') + '\n');
     return 0;
   } finally { rl.close(); }
@@ -458,7 +482,7 @@ async function main(argv) {
   try {
     if (first === 'setup') return await setup();
     if (first === 'aegis') return await aegisSetup();
-    if (first === 'login') return await login();
+    if (first === 'login') return await login(o);
     if (first === 'app') return await app(o);
     if (first === 'mcp') return await mcpCommand(o);
     if (first === 'wake') {

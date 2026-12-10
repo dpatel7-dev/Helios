@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+- A key from the backup website: `helios login https://NAME.pythonanywhere.com` (the backup's key page shows that
+  whole line). Helios then sends that key's requests to the backup, and your Aegis key still goes to the main
+  website. Just `helios login` with a backup key? It asks where the key is from. In the app: **Use a Helios key**,
+  then **Made on the backup website?**.
+- The website's key page shows the exact line to type, and the app says where your key is from.
+
 ## 1.2.1
 - The app's sky is an orrery: Sol low in the corner with fine corona rays, and the models going round it as small
   planets in their own colours (the one you're talking to wears a ring), over crisp stars and the galaxy's band. No
