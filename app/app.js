@@ -928,7 +928,7 @@
       drawAll();
     };
     sheet(h('h2', { text: 'Use a Helios key' }), h('p', {}, 'Get one free at ', h('a', { href: ((S.me && S.me.site) || 'https://djp7.pythonanywhere.com') + '/helios/key', target: '_blank', rel: 'noopener', text: 'the Helios key page' }),
-      ': sign in with GitHub, press Make a key, and paste it here.'), input, more, whereBox, err,
+      ': sign in with GitHub, press Make a key, and paste it here. (Easier: in Terminal, type helios login and press Connect in your browser.)'), input, more, whereBox, err,
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn btn-ghost', text: 'Cancel', onclick: closeSheet }), h('button', { class: 'btn btn-sol', text: 'Save', onclick: go })));
     for (const el of [input, where]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   }
@@ -1063,6 +1063,42 @@
     setTimeout(() => $('gate-github').focus(), 30);
   }
 
+  /** helios login on a computer sends you here with its code (/helios/key?link=CODE): check it matches, and connect.
+   *  The code waits in this tab while you sign in with GitHub, and is asked about once you're in. */
+  const LINK = /^#link=([A-Z2-9]{8})$/;
+  function pendingLink() {
+    const m = LINK.exec(location.hash);
+    if (m && HOST === 'web') {
+      try { sessionStorage.setItem('helios.link', m[1]); } catch { /* private mode: asked about straight away below */ }
+      history.replaceState(null, '', location.pathname);
+      S.link = m[1];
+    }
+    if (!S.link) { try { S.link = sessionStorage.getItem('helios.link') || null; } catch { S.link = null; } }
+  }
+  function linkLanding() {
+    if (!S.link || HOST !== 'web' || !S.me || !S.me.who) return;
+    const code = S.link;
+    S.link = null;
+    try { sessionStorage.removeItem('helios.link'); } catch { /* fine */ }
+    const shown = code.slice(0, 4) + '-' + code.slice(4);
+    const err = h('p', { class: 'err' });
+    const answer = async (ok) => {
+      const r = await call('POST', '/helios/api/link', { code, ok });
+      if (r.status !== 200) { err.textContent = (r.data && r.data.error) || 'That didn\'t work. Run helios login again.'; return; }
+      S.afterSheet = null;
+      if (!ok) { closeSheet(); toast('Not connected.'); return; }
+      sheet(h('h2', { text: 'Connected' }), h('p', { text: 'Go back to Terminal: Helios on your computer has its key now. Your old key, if you had one, has stopped working.' }),
+        h('div', { class: 'sheet-btns' }, h('button', { class: 'btn btn-sol', text: 'Done', onclick: () => { closeSheet(); refreshUsage().then(() => { if (!$('panel').hidden) drawPanel(); }); } })));
+    };
+    sheet(h('h2', { text: 'Connect Helios on your computer?' }),
+      h('p', { text: 'Your computer is showing a code. Only connect if it\'s this one:' }),
+      h('div', { class: 'linkcode', text: shown }),
+      h('p', { text: 'Connecting makes you a new key and sends it straight to Helios on that computer, signed in as ' + (S.me.who.shown || 'you') + '. A key you had before stops working.' }),
+      err,
+      h('div', { class: 'sheet-btns' }, h('button', { class: 'btn btn-ghost', text: 'It doesn\'t match', onclick: () => answer(false) }),
+        h('button', { class: 'btn btn-sol', text: 'Connect', onclick: () => answer(true) })));
+  }
+
   /** /helios/key brings you here: the key part of Details (and a key straight away, if you don't have one yet). */
   function keyLanding() {
     if (location.hash !== '#key' || HOST !== 'web') return;
@@ -1128,6 +1164,7 @@
     drawAll();
     $('input').focus();
     keyLanding();
+    linkLanding();
   }
 
   function wire() {
@@ -1172,5 +1209,6 @@
   }
 
   wire();
+  pendingLink();
   start();
 })();

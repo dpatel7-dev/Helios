@@ -50,7 +50,9 @@ back, and switch between **Personal** and **Enterprise** (with an enterprise key
 does everything (**⌘/** or **Ctrl /** lists it), and there are no function keys to find.
 
 **A free key** for the app on your computer and for `helios` in Terminal: <https://djp7.pythonanywhere.com/helios/key>.
-Sign in with GitHub, press **Make a key**, then `helios login` and paste it. You get 100 requests a day on the
+The easiest way: type `helios login`. Your browser opens the key page; sign in with GitHub, check the code it shows
+matches the one in Terminal, and press **Connect**: the key comes to Helios by itself. (Or sign in there, press
+**Make a key**, and paste it into `helios login --paste`.) You get 100 requests a day on the
 website's Nyx models, with no RunPod of your own. The key is shown once; the website keeps only a hash of it. From
 GitHub it learns only your public name (never your email, your code or your password).
 

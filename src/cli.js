@@ -16,7 +16,8 @@ const HELP = `
   ${L.bold('helios')}                                talk to Helios (Phaethon-Nyx, using every other model as it needs)
   ${L.bold('helios')} "a question"                   one answer
   ${L.bold('helios app')}                            the Helios app, in your browser (your files and connectors too)
-  ${L.bold('helios login')}                          paste a free Helios key from the website (no RunPod of your own needed)
+  ${L.bold('helios login')}                          connect to the website: your browser opens, you press Connect (free, no RunPod needed)
+  ${L.bold('helios login --paste')}                  or paste a key from the website's /helios/key yourself
   ${L.bold('helios login')} https://NAME.pythonanywhere.com   a key from the backup website (it works there only)
   ${L.bold('helios setup')}                          or: your own RunPod API key and endpoints, once
   ${L.bold('helios models')}                         every model of every line, and what your endpoint has
@@ -259,6 +260,18 @@ async function login(o = { _: [] }) {
     if (!site) { console.log(L.fg('#ff7a7a', '  That isn\'t a website address. Like: helios login https://NAME.pythonanywhere.com')); return 2; }
   }
   const host = (s) => new URL(s).host;
+  // the easy way: connect in the browser, nothing to copy (an older website, or --paste: paste a key instead)
+  if (!o.paste) {
+    const got = await connect(site);
+    if (got) {
+      config.save({ helios: got.key, helios_site: site === cfg.site ? '' : site });
+      const from = site === cfg.site ? '' : L.dim('  (a key from ' + host(site) + ')');
+      console.log('\n  ' + L.fg('#8fd16a', 'Connected' + (got.who ? ' as ' + got.who : '') + '.') + from);
+      console.log('  Now: ' + L.bold('helios') + L.dim(' to talk here, or ') + L.bold('helios app') + L.dim(' for the app.') + '\n');
+      return 0;
+    }
+    if (got === false) return 1;
+  }
   console.log(L.header('a Helios key: the website\'s models, free, with no RunPod of your own'));
   console.log(L.dim('  Get one at ' + site + '/helios/key (sign in with GitHub, then Make a key).'));
   if (!given) console.log(L.dim('  A key from the backup website? Then: helios login ITS-ADDRESS (the key page shows the whole line).'));
@@ -288,6 +301,49 @@ async function login(o = { _: [] }) {
     console.log('  Now: ' + L.bold('helios') + L.dim(' to talk here, or ') + L.bold('helios app') + L.dim(' for the app.') + '\n');
     return 0;
   } finally { rl.close(); }
+}
+
+/** Connect this computer to the website, through the browser: it shows a code, the browser opens the key page,
+ *  you sign in with GitHub, check the code and press Connect, and the key comes here by itself.
+ *  {key, who}; false if it was cancelled or ran out; null if the website can't do this (then: paste a key). */
+async function connect(site, { wait = 2000, quiet = false } = {}) {
+  const say = (t) => { if (!quiet) console.log(t); };
+  let start;
+  try {
+    const r = await fetch(site + '/helios/v1/link', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: '{}' });
+    if (r.status === 404 || r.status === 405) return null;                           // (a website from before this)
+    start = await r.json().catch(() => ({}));
+    if (!r.ok) { say(L.fg('#ff7a7a', '  ' + (start.error || 'The website said ' + r.status + '.'))); return false; }
+  } catch (e) {
+    say(L.fg('#ff7a7a', '  Couldn\'t reach ' + new URL(site).host + '. Is the internet working?'));
+    return false;
+  }
+  say(L.header('connect this computer to ' + new URL(site).host));
+  say('  1. Your browser opens the Helios key page. If it doesn\'t, open:\n     ' + L.bold(start.url));
+  say('  2. Sign in with GitHub, and check the code there is   ' + L.bold(L.fg(L.SUN, start.code)));
+  say('  3. Press ' + L.bold('Connect') + '.');
+  say(L.dim('\n  Waiting for you (it works for ' + (start.minutes || 10) + ' minutes; Ctrl+C stops it. Or: helios login --paste)'));
+  if (!process.env.HELIOS_NO_OPEN) openBrowser(start.url);
+  const until = Date.now() + (start.minutes || 10) * 60000;
+  let misses = 0;
+  while (Date.now() < until) {
+    await new Promise((res) => setTimeout(res, wait));
+    let r, d;
+    try {
+      r = await fetch(site + '/helios/v1/link/' + encodeURIComponent(start.ticket), { headers: { Accept: 'application/json' } });
+      d = await r.json().catch(() => ({}));
+      misses = 0;
+    } catch {
+      if (++misses > 10) { say(L.fg('#ff7a7a', '  Lost the website. Run helios login again.')); return false; }
+      continue;
+    }
+    if (r.status === 202) continue;
+    if (r.status === 200 && config.HELIOS_KEY.test(d.key || '')) return { key: d.key, who: d.who };
+    say(L.fg('#ff7a7a', '  ' + (d.error || 'That didn\'t work. Run helios login again.')));
+    return false;
+  }
+  say(L.fg('#ff7a7a', '  That ran out. Run helios login again.'));
+  return false;
 }
 
 /** Open a link in the computer's browser (nothing needs installing, and nothing needs a password). */
@@ -429,7 +485,19 @@ function peachy(cfg, line, hold = 180) {
 
 async function talk(cfg, o) {
   let line = o.line || cfg.line, think = !!o.think;
-  const ready = line === 'aegis' ? !!cfg.aegis : !!cfg.endpoints.phaethon || (line === 'nyx' && !!cfg.helios);
+  let ready = line === 'aegis' ? !!cfg.aegis : !!cfg.endpoints.phaethon || (line === 'nyx' && !!cfg.helios);
+  if (!ready && line !== 'aegis' && process.stdin.isTTY && process.stdout.isTTY) {
+    // nothing set up yet (the first time, say from pca): offer to connect to the website now
+    console.log(L.header('not connected yet'));
+    const yes = await new Promise((res) => {
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      rl.question('  Connect Helios to ' + new URL(cfg.heliosSite).host + ' now, with your GitHub account? ' + L.dim('[Y/n]') + ' ', (a) => { rl.close(); res(!/^n/i.test(a.trim())); });
+    });
+    if (yes && await login({ _: ['login'] }) === 0) {
+      cfg = config.load();
+      ready = line === 'nyx' && !!cfg.helios || !!cfg.endpoints.phaethon;
+    }
+  }
   console.log(L.header(ready ? 'Ask anything. /help for the commands, /quit to leave.' + (line === 'aegis' ? '  (Aegis)' : '')
     : 'Not set up yet: helios login (a free key from the website), or helios setup (your own RunPod)'));
   if (!ready) return 1;
@@ -516,4 +584,4 @@ async function main(argv) {
   }
 }
 
-module.exports = { main, parse, likeOf, direct, HELP };
+module.exports = { main, parse, likeOf, direct, connect, HELP };
