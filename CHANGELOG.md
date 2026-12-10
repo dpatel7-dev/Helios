@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.0
+- Fixed: a question sent after a quiet spell could fail with "The model didn't answer" while the model was still
+  waking up. Questions to Phaethon-Nyx and Phaethon-Code-Nyx now go in as jobs that wait through the wake-up
+  (on the website, and with your own endpoints on your computer), so the first answer just takes a minute or two.
+- Helios wakes only the model you're about to use (when it opens, when you pick a model, and again while you type),
+  instead of every model each time it opens.
+- Free use on the website is counted in credits, and a bigger model uses more of them: Phaethon-Code-Nyx 5 a
+  request, Phaethon-Nyx 2, a Kepler, Hermes or Orion step 1, out of 100 a day. The meter under your chats says what
+  the model you picked uses, and Details lists them all.
+- Enterprise keys: Details shows whose key it is, which company it belongs to, which models it opens, and today's
+  use for you and for the company. The website's owner gets "Manage enterprises" in Details.
+
 ## 1.3.2
 - `helios login` connects through your browser, with nothing to copy: it shows a code and opens the key page; you
   sign in with GitHub, check the code matches and press **Connect**, and the key comes to Helios by itself. (The

@@ -42,8 +42,8 @@ const fake = http.createServer((req, res) => {
       if (i.do === 'tool') return send(200, { status: 'COMPLETED', output: { text: 'planned: ' + Object.keys(i.files).join(',') + ' line ' + i.line } });
       return send(200, { status: 'COMPLETED', output: { echo: i } });
     }
-    if (req.url.endsWith('/openai/v1/models')) return send(200, { data: [{ id: 'phaethon-nyx' }] });
-    if (req.url.endsWith('/openai/v1/chat/completions')) return send(200, { choices: [{ message: { role: 'assistant', content: '<think>hm</think>Hello there.' } }] });
+    if (req.url.endsWith('/runsync') && j.input.openai_route === '/v1/models') return send(200, { status: 'COMPLETED', output: [{ data: [{ id: 'phaethon-nyx' }] }] });
+    if (req.url.endsWith('/runsync') && j.input.openai_route === '/v1/chat/completions') return send(200, { status: 'COMPLETED', output: [{ choices: [{ message: { role: 'assistant', content: '<think>hm</think>Hello there.' } }] }] });
     if (req.url.endsWith('/run')) return send(200, { id: 'w', status: 'IN_QUEUE' });
     send(404, { error: 'no' });
   });

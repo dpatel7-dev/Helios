@@ -28,6 +28,7 @@ const M = require('../src/models');
 // ── a pretend RunPod: a hyperion endpoint (HYP) and a Phaethon one (PHA) ──
 const seen = [];
 let chats = 0;
+let pending = null;
 function pretend() {
   return http.createServer((req, res) => {
     let body = '';
@@ -47,15 +48,21 @@ function pretend() {
         return send(200, { status: 'COMPLETED', output: { echo: a } });
       }
       if (req.url === '/v2/HYP/status/job9') return send(200, { id: 'job9', status: 'COMPLETED', output: { done: true } });
-      if (req.url === '/v2/PHA/openai/v1/models') return send(200, { data: [{ id: 'Qwen/Qwen3-8B' }, { id: 'phaethon-nyx' }] });
-      if (req.url === '/v2/PHA/openai/v1/chat/completions') {
+      // Phaethon's vLLM endpoint: asked with jobs (openai_route), and it answers with a list, as RunPod's vLLM worker does.
+      // The direct route isn't used any more (it gave up while the model loaded), so it isn't here.
+      if (req.url === '/v2/PHA/runsync' && j.input.openai_route === '/v1/models') return send(200, { status: 'COMPLETED', output: [{ data: [{ id: 'Qwen/Qwen3-8B' }, { id: 'phaethon-nyx' }] }] });
+      if (req.url === '/v2/PHA/runsync' && j.input.openai_route === '/v1/chat/completions') {
         chats++;
-        const last = j.messages[j.messages.length - 1];
-        if (last.role === 'user') {
-          return send(200, { choices: [{ message: { role: 'assistant', content: '<think>hmm</think>', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'calc', arguments: JSON.stringify({ program: 'sum(amount)', table: 'sales.csv' }) } }] } }] });
-        }
-        return send(200, { choices: [{ message: { role: 'assistant', content: '<think>ok</think>It is 12.5, from ' + j.model + '.' } }] });
+        const o = j.input.openai_input;
+        const last = o.messages[o.messages.length - 1];
+        const msg = last.role === 'user'
+          ? { role: 'assistant', content: '<think>hmm</think>', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'calc', arguments: JSON.stringify({ program: 'sum(amount)', table: 'sales.csv' }) } }] }
+          : { role: 'assistant', content: '<think>ok</think>It is 12.5, from ' + o.model + '.' };
+        const done = { status: 'COMPLETED', output: [{ choices: [{ message: msg }] }] };
+        if (chats === 1) { pending = done; return send(200, { id: 'pjob1', status: 'IN_QUEUE' }); }   // (asleep: Helios comes back for it)
+        return send(200, done);
       }
+      if (req.url === '/v2/PHA/status/pjob1') return send(200, Object.assign({ id: 'pjob1' }, pending));
       return send(404, { error: 'no' });
     });
   });
@@ -126,9 +133,10 @@ test('the agent: Phaethon calls a tool, Helios runs it with your file, Phaethon 
   assert.strictEqual(history[2].tool_call_id, 'c1');
   const tool = seen.filter((s) => s.body && s.body.input && s.body.input.do === 'tool').pop();
   assert.strictEqual(tool.body.input.line, 'nyx');
-  const chat = seen.filter((s) => /chat\/completions/.test(s.url)).pop();
-  assert.strictEqual(chat.body.messages[0].content, 'You are Phaethon.');                // the system message it learned with
-  assert.strictEqual(chat.body.chat_template_kwargs.enable_thinking, false);
+  const chat = seen.filter((s) => s.body && s.body.input && s.body.input.openai_route === '/v1/chat/completions').pop().body.input.openai_input;
+  assert.strictEqual(chat.messages[0].content, 'You are Phaethon.');                      // the system message it learned with
+  assert.ok(!seen.some((s) => /\/openai\/v1\//.test(s.url)));                           // (always as jobs: never the route that gives up)
+  assert.strictEqual(chat.chat_template_kwargs.enable_thinking, false);
   // a file outside the folder: the tool answers with an error, and nothing is sent
   const before = seen.length;
   const h2 = [];
