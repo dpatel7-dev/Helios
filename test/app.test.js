@@ -97,6 +97,9 @@ test('only this computer\'s own address, and only the browser it opened', async 
   assert.strictEqual((await appReq('/helios/v1/me', { headers: { Origin: 'https://evil.example' } })).status, 403);
   assert.strictEqual((await appReq('/helios/v1/me')).status, 200);
   assert.strictEqual((await req('/helios/app/..%2f..%2fsrc%2fserver.js')).status, 404);
+  const font = await req('/helios/app/pixelify.woff');                                   // the website's pixel type, with the app
+  assert.deepStrictEqual([font.status, font.headers['content-type']], [200, 'font/woff']);
+  for (const f of ['word.js', 'space.js', 'sol.svg']) assert.strictEqual((await req('/helios/app/' + f)).status, 200, f);
 });
 
 test('not set up yet: it says how', async () => {

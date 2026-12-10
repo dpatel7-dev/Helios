@@ -1,6 +1,6 @@
 'use strict';
 // Helios, the app. The same page runs in two places:
-//   - on the website (/helios/app): you sign in with your email; files are the .csv files you attach.
+//   - on the website (/helios/app): you sign in with GitHub; files are the .csv files you attach.
 //   - on your computer (`helios app`): your own settings; files come from the folder you started it in, and your
 //     connectors (MCP servers) are tools too, asking you before anything that changes something.
 // Either way it talks to /helios/v1/ (the website's gateway, or Helios on your computer standing in for it), and the
@@ -776,7 +776,7 @@
       S.me = Object.assign(S.me || {}, { today: r.data.you ? r.data.you.today : null, per_day: r.data.you ? r.data.you.per_day : null, enterpriseName: r.data.you ? r.data.you.name : '' });
     } else {
       const r = await call('GET', '/helios/v1/me');
-      if (r.status === 401 && HOST === 'web') { S.models = []; return 'signin'; }
+      if (r.status === 401 && HOST === 'web') { S.models = []; S.noGithub = r.data && r.data.github === false; return 'signin'; }
       if (r.status !== 200) { S.models = []; toast(failure(r).message); return; }
       S.me = Object.assign(S.me || {}, r.data);
       models = r.data.models || [];
@@ -920,7 +920,7 @@
       drawAll();
     };
     sheet(h('h2', { text: 'Use a Helios key' }), h('p', {}, 'Get one free at ', h('a', { href: ((S.me && S.me.site) || 'https://djp7.pythonanywhere.com') + '/helios/key', target: '_blank', rel: 'noopener', text: 'the Helios key page' }),
-      ': sign in with your email, press Make a key, and paste it here.'), input, more, whereBox, err,
+      ': sign in with GitHub, press Make a key, and paste it here.'), input, more, whereBox, err,
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn btn-ghost', text: 'Cancel', onclick: closeSheet }), h('button', { class: 'btn btn-sol', text: 'Save', onclick: go })));
     for (const el of [input, where]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   }
@@ -1037,42 +1037,22 @@
   function closeRailIfOverlay() { if (overlay()) $('app').classList.remove('rail-open'); }
   function setThink(v) { S.think = v; prefs.think = v; savePrefs(); $('think').setAttribute('aria-checked', String(v)); }
 
-  // ── signing in (website) ───────────────────────────────────────────────────────────────────────────────────
-  let pending = null;
+  // ── signing in (website): GitHub, there and back ───────────────────────────────────────────────────────────
+  const SIGNIN_WHY = {
+    cancelled: 'You pressed Cancel on GitHub, so you\'re not signed in. Press the button to try again.',
+    expired: 'That sign-in took too long, or came back to another browser. Try again.',
+    failed: 'GitHub didn\'t answer as it should. Try again in a minute.',
+    unset: 'Sign in with GitHub isn\'t set up on this website yet.',
+    busy: 'Lots of sign-ins just now. Try again in a few minutes.',
+    off: 'This Helios account has been turned off.',
+  };
   function showGate() {
     $('app').hidden = true;
     $('gate').hidden = false;
-    $('gate-mail').hidden = false;
-    $('gate-code').hidden = true;
-    $('gate-error').textContent = '';
-    setTimeout(() => $('gate-email').focus(), 30);
-  }
-  async function gateMail(e) {
-    e.preventDefault();
-    const btn = e.submitter || $('gate-mail').querySelector('button');
-    btn.disabled = true;
-    $('gate-error').textContent = '';
-    const email = $('gate-email').value.trim();
-    const r = await call('POST', '/helios/api/signin', { email }).catch((x) => ({ status: 0, data: { error: x.message } }));
-    btn.disabled = false;
-    if (r.status !== 200) { $('gate-error').textContent = r.data.error || 'That didn\'t work. Try again.'; return; }
-    pending = r.data.id;
-    $('gate-to').textContent = email;
-    $('gate-mail').hidden = true;
-    $('gate-code').hidden = false;
-    $('gate-digits').value = '';
-    $('gate-digits').focus();
-  }
-  async function gateCode(e) {
-    if (e) e.preventDefault();
-    const btn = $('gate-code').querySelector('button[type=submit]');
-    btn.disabled = true;
-    const r = await call('POST', '/helios/api/verify', { id: pending, code: $('gate-digits').value }).catch((x) => ({ status: 0, data: { error: x.message } }));
-    btn.disabled = false;
-    if (r.status !== 200) { $('gate-error').textContent = r.data.error || 'That didn\'t work.'; $('gate-digits').select(); return; }
-    $('gate').hidden = true;
-    S.profile = 'personal';
-    await start();
+    const why = new URLSearchParams(location.search).get('signin');
+    $('gate-error').textContent = why ? SIGNIN_WHY[why] || 'That sign-in didn\'t work. Try again.' : S.noGithub ? SIGNIN_WHY.unset : '';
+    $('gate-github').href = '/helios/github' + (location.hash === '#key' ? '?next=key' : '');      // (back to the key, after)
+    setTimeout(() => $('gate-github').focus(), 30);
   }
 
   /** /helios/key brings you here: the key part of Details (and a key straight away, if you don't have one yet). */
@@ -1136,20 +1116,13 @@
     }
     $('gate').hidden = true;
     $('app').hidden = false;
+    if (location.search) history.replaceState(null, '', location.pathname + location.hash);    // (?signin=... from before)
     drawAll();
     $('input').focus();
     keyLanding();
   }
 
   function wire() {
-    $('gate-mail').addEventListener('submit', gateMail);
-    $('gate-code').addEventListener('submit', gateCode);
-    $('gate-digits').addEventListener('input', () => { const v = $('gate-digits').value.replace(/\D/g, ''); if (v.length === 6) gateCode(); });
-    $('gate-again').addEventListener('click', async () => {
-      const r = await call('POST', '/helios/api/resend', { id: pending });
-      $('gate-error').textContent = r.status === 200 ? 'Sent another one.' : r.data.error || 'That didn\'t work.';
-    });
-    $('gate-back').addEventListener('click', showGate);
     $('gate-enterprise').addEventListener('click', () => { $('gate').hidden = true; $('app').hidden = false; S.profile = 'personal'; S.me = S.me || {}; drawAll(); enterpriseSheet(); });
     $('new-chat').addEventListener('click', newChat);
     $('toggle-rail').addEventListener('click', toggleRail);

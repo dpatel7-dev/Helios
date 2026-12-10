@@ -3,12 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#05060f">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f1f0ec" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)">
 <title>Helios</title>
 <link rel="icon" href="sol.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
 <script src="space.js" defer></script>
+<script src="word.js" defer></script>
 <script src="md.js" defer></script>
 <script src="app.js" defer></script>
 </head>
@@ -17,22 +19,13 @@
 
 <!-- signing in (the website only) -->
 <section id="gate" class="gate" hidden>
-  <div class="gate-card glass">
-    <div class="gate-mark"><img src="sol.svg" alt="" width="44" height="44"><h1>Helios</h1></div>
-    <p class="gate-lede">Phaethon, Kepler, Hermes and Orion in one place. Sign in with your email to use them here, or to get a key for the Helios app on your computer.</p>
-    <form id="gate-mail" class="gate-form" autocomplete="on">
-      <label for="gate-email">Email</label>
-      <input id="gate-email" type="email" name="email" autocomplete="email" required placeholder="you@example.com">
-      <button class="btn btn-sol" type="submit">Send me a code</button>
-    </form>
-    <form id="gate-code" class="gate-form" hidden>
-      <label for="gate-digits">The 6-digit code we sent to <span id="gate-to"></span></label>
-      <input id="gate-digits" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required class="digits" placeholder="000000">
-      <button class="btn btn-sol" type="submit">Sign in</button>
-      <div class="gate-row"><button class="btn-text" type="button" id="gate-again">Send another code</button><button class="btn-text" type="button" id="gate-back">Use another address</button></div>
-    </form>
+  <canvas id="gate-word" class="gate-word" aria-hidden="true"></canvas>
+  <div class="gate-card">
+    <h1 class="gate-title">Helios</h1>
+    <p class="gate-lede">Phaethon, Kepler, Hermes and Orion in one place. Sign in with GitHub to use them here, or to get a key for the Helios app on your computer.</p>
+    <a class="btn btn-sol gate-go" id="gate-github" href="/helios/github">Sign in with GitHub</a>
     <p class="gate-error" id="gate-error" role="alert"></p>
-    <p class="gate-fine">Free: 100 requests a day. The website keeps a hash of your address, never the address itself.</p>
+    <p class="gate-fine">Free: 100 requests a day. No GitHub account? GitHub lets you make one on the way. Helios only learns your GitHub name: never your email, your code or your password.</p>
     <button class="btn-text gate-ent" type="button" id="gate-enterprise">I have an enterprise key</button>
   </div>
 </section>
