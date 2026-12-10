@@ -117,7 +117,7 @@
   async function ask(model, messages, tools, { signal, onWait }) {
     const body = { model, messages, max_tokens: S.profile === 'enterprise' ? 4096 : 1500 };
     if (tools.length) Object.assign(body, { tools, tool_choice: 'auto' });
-    if (S.think) body.chat_template_kwargs = { enable_thinking: true };
+    body.chat_template_kwargs = { enable_thinking: !!S.think };     // (said both ways: Qwen models think first unless told not to)
     const start = Date.now();
     let again = 1;
     for (;;) {
