@@ -436,6 +436,12 @@
     $('input').placeholder = 'Ask ' + planet().name + (planet().focus ? ' (through ' + (S.models.find((m) => m.id === planet().model) || {}).name + ')' : '');
   }
 
+  /** The planet in the sky that wears the ring: the model you're talking to. */
+  function skyFocus() {
+    const p = planet();
+    if (window.Space && p) Space.focus(p.code ? 'code' : p.focus ? p.focus.toLowerCase() : 'phaethon');
+  }
+
   function drawOrbit() {
     const ps = planets();
     const box = h('div', { class: 'orbit-in' });
@@ -448,6 +454,7 @@
       box.append(b);
     });
     if (planet()) $('input').placeholder = 'Ask ' + planet().name;
+    skyFocus();
   }
 
   // ── drawing the chat ───────────────────────────────────────────────────────────────────────────────────────
@@ -609,10 +616,9 @@
     }
     const list = STARTERS.filter((s) => (s.code ? planets().some((x) => x.code) : s.focus ? planets().some((x) => x.focus === s.focus) : true)).slice(0, 4);
     const holder = h('div', { class: 'starters' });
-    list.forEach((s, i) => {
-      const t = list.length > 1 ? i / (list.length - 1) : 0.5;
+    list.forEach((s) => {
       const target = s.code ? planets().find((x) => x.code) : s.focus ? planets().find((x) => x.focus === s.focus) : planets().find((x) => !x.focus && !x.code);
-      holder.append(h('button', { class: 'starter', style: { '--hue': target.hue, '--x': ((Math.sin(t * Math.PI) - 0.6) * 70).toFixed(0) + 'px' },
+      holder.append(h('button', { class: 'starter', style: { '--hue': target.hue },
         onclick: () => { choose(target.key); $('input').value = s.text; autosize(); $('input').focus(); } },
       h('i'), h('span', { text: s.text }), h('small', { text: 'Asks ' + target.name })));
     });
