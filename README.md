@@ -54,6 +54,11 @@ Sign in with your email, press **Make a key**, then `helios login` and paste it.
 website's Nyx models, with no RunPod of your own. The key is shown once; the website keeps only a hash of it, and
 only a hash of your address.
 
+**A key from the backup website** (the second copy of the website, for when the main one isn't loading) works on
+the backup only, so tell Helios where it's from: `helios login https://NAME.pythonanywhere.com` (the backup's key
+page shows that whole line), or in the app, **Use a Helios key**, then **Made on the backup website?**. Your Aegis
+key, if you have one, stays on the main website.
+
 ## Install
 
 On a Mac or Linux, in Terminal:

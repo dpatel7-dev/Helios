@@ -60,7 +60,7 @@ function cookieOf(req, name) {
 function route(cfg, profile) {
   if (profile === 'enterprise') return cfg.aegis ? { kind: 'gateway', base: cfg.site + '/aegis/v1/', key: cfg.aegis } : null;
   if (cfg.key && (cfg.endpoints.phaethon || cfg.endpoints.hyperion)) return { kind: 'own' };
-  if (cfg.helios) return { kind: 'gateway', base: cfg.site + '/helios/v1/', key: cfg.helios };
+  if (cfg.helios) return { kind: 'gateway', base: (cfg.heliosSite || cfg.site) + '/helios/v1/', key: cfg.helios };   // (the backup's key: the backup)
   return null;
 }
 
@@ -191,7 +191,7 @@ function create({ root = process.cwd() } = {}) {
     if (rest === 'me' && req.method === 'GET') {
       const mine = route(cfg, 'personal');
       const out = { host: 'desktop', via: mine ? (mine.kind === 'own' ? 'own' : 'key') : null, profiles: { personal: !!mine, enterprise: !!cfg.aegis },
-        who: { shown: 'this computer' }, folder: root, site: cfg.site, capabilities: { files: 'folder', connectors: true }, models: [], today: null, per_day: null };
+        who: { shown: 'this computer' }, folder: root, site: cfg.site, keyFrom: cfg.heliosSite !== cfg.site ? new URL(cfg.heliosSite).host : null, capabilities: { files: 'folder', connectors: true }, models: [], today: null, per_day: null };
       if (mine && mine.kind === 'own') out.models = ownModels(cfg);
       else if (mine) {
         const r = await gateway(mine, 'GET', 'me');
@@ -261,11 +261,18 @@ function create({ root = process.cwd() } = {}) {
       const change = {};
       if (b.helios !== undefined) {
         if (b.helios && !HELIOS_KEY.test(b.helios)) return send(res, 400, { error: 'A Helios key looks like hel_ then 8 letters and 43 more.' });
+        // A key from the backup website comes with its address; otherwise it's the main website's.
+        const site = b.site ? config.siteOf(b.site) : cfg.site;
+        if (!site) return send(res, 400, { error: 'That isn\'t a website address. Like: https://NAME.pythonanywhere.com' });
         if (b.helios) {
-          const r = await gateway({ base: cfg.site + '/helios/v1/', key: b.helios }, 'GET', 'me');
-          if (r.status !== 200) return send(res, 400, { error: r.data.error || 'The website didn\'t accept that key.' });
+          const r = await gateway({ base: site + '/helios/v1/', key: b.helios }, 'GET', 'me');
+          if (r.status !== 200) {
+            return send(res, 400, { error: (r.data.error || 'The website didn\'t accept that key.') +
+              (b.site || r.status !== 401 ? '' : ' Made on the backup website? Put its address in too.') });
+          }
         }
         change.helios = b.helios;
+        change.helios_site = b.helios && site !== cfg.site ? site : '';
       }
       if (b.enterprise !== undefined) {
         if (b.enterprise && !config.AEGIS_KEY.test(b.enterprise)) return send(res, 400, { error: 'An enterprise key looks like aeg_ then 8 letters and 43 more.' });

@@ -102,7 +102,7 @@ async function aegis(cfg, method, rest, body, { onWait, wait = 1500000, job = fa
     }
     if (res.status === 404 && job) throw Object.assign(new HeliosError('Aegis lost that answer'), { status: 404 });
     if (res.status === 404 && !cfg.gatewayPath) throw new HeliosError('Aegis doesn\'t know that key (or it was changed). Ask for a new one, then: helios aegis');
-    if (res.status === 401 && cfg.gatewayPath) throw new HeliosError((data.error || 'The website didn\'t accept your Helios key.') + ' Then: helios login');
+    if (res.status === 401 && cfg.gatewayPath) throw Object.assign(new HeliosError((data.error || 'The website didn\'t accept your Helios key.') + ' Then: helios login'), { status: 401 });
     if (!res.ok) throw Object.assign(new HeliosError(data.error || 'Aegis said ' + res.status), { status: res.status });
     return data;
   }
@@ -193,6 +193,7 @@ async function aegisWake(cfg, model = 'all', hold = 180) {
 }
 
 /** The website's Helios gateway, with your Helios key: it answers the way the Aegis gateway does. */
-const viaKey = (cfg) => ({ ...cfg, aegis: cfg.helios, gatewayPath: '/helios/v1/' });
+/** The same gateway calls with a Helios key: to /helios/v1/ on the website the key is from (the main one, or the backup). */
+const viaKey = (cfg) => ({ ...cfg, site: cfg.heliosSite || cfg.site, aegis: cfg.helios, gatewayPath: '/helios/v1/' });
 
 module.exports = { run, chat, site, request, openaiUrl, setApi, aegis, aegisRun, aegisChat, wake, aegisWake, viaKey, HeliosError };

@@ -117,7 +117,7 @@
   async function ask(model, messages, tools, { signal, onWait }) {
     const body = { model, messages, max_tokens: S.profile === 'enterprise' ? 4096 : 1500 };
     if (tools.length) Object.assign(body, { tools, tool_choice: 'auto' });
-    if (S.think) body.chat_template_kwargs = { enable_thinking: true };
+    body.chat_template_kwargs = { enable_thinking: !!S.think };     // (said both ways: Qwen models think first unless told not to)
     const start = Date.now();
     let again = 1;
     for (;;) {
@@ -436,6 +436,12 @@
     $('input').placeholder = 'Ask ' + planet().name + (planet().focus ? ' (through ' + (S.models.find((m) => m.id === planet().model) || {}).name + ')' : '');
   }
 
+  /** The planet in the sky that wears the ring: the model you're talking to. */
+  function skyFocus() {
+    const p = planet();
+    if (window.Space && p) Space.focus(p.code ? 'code' : p.focus ? p.focus.toLowerCase() : 'phaethon');
+  }
+
   function drawOrbit() {
     const ps = planets();
     const box = h('div', { class: 'orbit-in' });
@@ -448,6 +454,7 @@
       box.append(b);
     });
     if (planet()) $('input').placeholder = 'Ask ' + planet().name;
+    skyFocus();
   }
 
   // ── drawing the chat ───────────────────────────────────────────────────────────────────────────────────────
@@ -609,10 +616,9 @@
     }
     const list = STARTERS.filter((s) => (s.code ? planets().some((x) => x.code) : s.focus ? planets().some((x) => x.focus === s.focus) : true)).slice(0, 4);
     const holder = h('div', { class: 'starters' });
-    list.forEach((s, i) => {
-      const t = list.length > 1 ? i / (list.length - 1) : 0.5;
+    list.forEach((s) => {
       const target = s.code ? planets().find((x) => x.code) : s.focus ? planets().find((x) => x.focus === s.focus) : planets().find((x) => !x.focus && !x.code);
-      holder.append(h('button', { class: 'starter', style: { '--hue': target.hue, '--x': ((Math.sin(t * Math.PI) - 0.6) * 70).toFixed(0) + 'px' },
+      holder.append(h('button', { class: 'starter', style: { '--hue': target.hue },
         onclick: () => { choose(target.key); $('input').value = s.text; autosize(); $('input').focus(); } },
       h('i'), h('span', { text: s.text }), h('small', { text: 'Asks ' + target.name })));
     });
@@ -753,7 +759,7 @@
     who.replaceChildren();
     if (S.profile === 'enterprise') who.append(h('b', { text: me.enterpriseName || 'Enterprise' }));
     else if (HOST === 'web' && me.who) who.append(h('b', { text: me.who.shown || 'Signed in' }));
-    else if (HOST === 'desktop') who.append(h('b', { text: me.via === 'own' ? 'Your own RunPod endpoints' : me.via === 'key' ? 'Helios key' : 'Not set up yet' }));
+    else if (HOST === 'desktop') who.append(h('b', { text: me.via === 'own' ? 'Your own RunPod endpoints' : me.via === 'key' ? (me.keyFrom ? 'Helios key from ' + me.keyFrom : 'Helios key') : 'Not set up yet' }));
     for (const b of document.querySelectorAll('.profile button')) b.setAttribute('aria-checked', String(b.dataset.profile === S.profile));
   }
 
@@ -825,11 +831,11 @@
       rows.length ? h('p', { text: 'They only run while they\'re answering. After a quiet spell the first answer takes a few minutes; Helios wakes them as you open it.' }) : null));
 
     if (HOST === 'web' && S.profile === 'personal' && me.who) {
-      body.append(sec('Your key', h('p', { text: me.key ? 'Your key starts ' + me.key.start + '. Making a new one stops the old one.' : 'A key lets the Helios app on your computer use your account: helios login, then paste it.' }),
+      body.append(sec('Your key', h('p', { text: me.key ? 'Your key starts ' + me.key.start + '. Making a new one stops the old one.' : 'A key lets the Helios app on your computer use your account: ' + (me.login || 'helios login') + ', then paste it.' + (me.copy === 'backup' ? ' A key made here works with this backup website only.' : '') }),
         h('button', { class: 'btn btn-ghost', text: me.key ? 'Make a new key' : 'Make a key', onclick: makeKey })));
     }
     if (HOST === 'desktop' && S.profile === 'personal') {
-      body.append(sec('Your models', h('p', { text: me.via === 'own' ? 'Helios uses your own RunPod endpoints (helios setup).' : me.via === 'key' ? 'Helios uses your Helios key from the website.' : 'Not set up yet.' }),
+      body.append(sec('Your models', h('p', { text: me.via === 'own' ? 'Helios uses your own RunPod endpoints (helios setup).' : me.via === 'key' ? 'Helios uses your Helios key from ' + (me.keyFrom || 'the website') + '.' : 'Not set up yet.' }),
         h('button', { class: 'btn btn-ghost', text: me.via === 'key' ? 'Use another Helios key' : 'Use a Helios key', onclick: heliosKeySheet })));
     }
     const ent = HOST === 'web' ? entKey() : me.profiles && me.profiles.enterprise;
@@ -859,7 +865,7 @@
   // ── sheets ─────────────────────────────────────────────────────────────────────────────────────────────────
   function sheet(...kids) {
     const s = $('sheet');
-    s.replaceChildren(...kids);
+    s.replaceChildren(...kids.filter((k) => k != null && k !== false));
     $('sheet-veil').hidden = false;
     const f = s.querySelector('input, button.btn-sol, button');
     if (f) setTimeout(() => f.focus(), 30);
@@ -899,18 +905,24 @@
 
   function heliosKeySheet() {
     const input = h('input', { type: 'password', placeholder: 'hel_…', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Helios key' });
+    // A key made on the backup website works there only: its address comes with it.
+    const where = h('input', { type: 'text', placeholder: 'https://NAME.pythonanywhere.com', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'The backup website\'s address' });
+    const whereBox = h('div', { class: 'where', hidden: true }, h('p', { text: 'The address of the website the key is from:' }), where);
+    const more = h('button', { class: 'linkish', type: 'button', text: 'Made on the backup website?', onclick: () => { whereBox.hidden = false; more.hidden = true; where.focus(); } });
     const err = h('p', { class: 'err' });
     const go = async () => {
-      const r = await call('POST', '/helios/local/settings', { helios: input.value.trim() });
-      if (r.status !== 200) { err.textContent = r.data.error || 'Couldn\'t save it.'; return; }
+      const ask = { helios: input.value.trim() };
+      if (!whereBox.hidden && where.value.trim()) ask.site = where.value.trim();
+      const r = await call('POST', '/helios/local/settings', ask);
+      if (r.status !== 200) { err.textContent = r.data.error || 'Couldn\'t save it.'; if (/backup/.test(err.textContent)) more.click(); return; }
       closeSheet();
       await loadProfile();
       drawAll();
     };
     sheet(h('h2', { text: 'Use a Helios key' }), h('p', {}, 'Get one free at ', h('a', { href: ((S.me && S.me.site) || 'https://djp7.pythonanywhere.com') + '/helios/key', target: '_blank', rel: 'noopener', text: 'the Helios key page' }),
-      ': sign in with your email, press Make a key, and paste it here.'), input, err,
+      ': sign in with your email, press Make a key, and paste it here.'), input, more, whereBox, err,
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn btn-ghost', text: 'Cancel', onclick: closeSheet }), h('button', { class: 'btn btn-sol', text: 'Save', onclick: go })));
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    for (const el of [input, where]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   }
 
   async function makeKey() {
@@ -918,7 +930,15 @@
     if (r.status !== 200) { toast(failure(r).message); return; }
     const box = h('div', { class: 'keybox', text: r.data.key });
     const copy = h('button', { class: 'btn btn-sol', text: 'Copy the key', onclick: () => navigator.clipboard.writeText(r.data.key).then(() => { copy.textContent = 'Copied'; }) });
-    sheet(h('h2', { text: 'Your Helios key' }), h('p', { text: 'Copy it now: it\'s only shown this once. On your computer, open Terminal and type helios login, then paste it. Anyone with this key can use your account, so keep it to yourself.' }),
+    const line = r.data.login || 'helios login';
+    const lineCopy = h('button', { class: 'mini', type: 'button', text: 'Copy', onclick: () => navigator.clipboard.writeText(line).then(() => { lineCopy.textContent = 'Copied'; }) });
+    const cmd = h('div', { class: 'cmdline' }, h('code', { text: line }), lineCopy);
+    const backup = r.data.copy === 'backup';
+    sheet(h('h2', { text: backup ? 'Your Helios key, from the backup website' : 'Your Helios key' }),
+      h('p', { text: 'Copy it now: it\'s only shown this once. On your computer, open Terminal and type this, then paste the key:' }),
+      cmd,
+      backup ? h('p', { text: 'It works with this backup website only (the main website has its own keys), so the line above tells Helios where it\'s from. In the Helios app, Use a Helios key, then Made on the backup website.' }) : null,
+      h('p', { text: 'Anyone with this key can use your account, so keep it to yourself.' }),
       box, h('div', { class: 'sheet-btns' }, h('button', { class: 'btn btn-ghost', text: 'Done', onclick: () => { closeSheet(); refreshUsage().then(() => { if (!$('panel').hidden) drawPanel(); }); } }), copy));
   }
 
