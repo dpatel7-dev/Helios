@@ -278,7 +278,7 @@
     const onWait = (state) => {
       const who = state === 'kit' ? 'Kepler, Hermes and Orion' : model.name;
       S.waiting = Object.assign(S.waiting || { since: Date.now() }, {
-        text: state === 'waking' ? who + ' is waking up. The first answer after a quiet spell takes a few minutes.'
+        text: state === 'waking' ? who + ' is waking up. After a quiet spell that takes a minute or two.'
           : state === 'again' ? 'That didn\'t work. Asking ' + model.name + ' again.' : who + ' is working on it.', hue: hueOf(model.id) });
       window.Space && Space.mood(state === 'waking' ? 'waking' : 'working');
       drawWait();
@@ -434,6 +434,8 @@
     drawOrbit();
     if (!current() || !current().history.length) drawEmpty();
     $('input').placeholder = 'Ask ' + planet().name + (planet().focus ? ' (through ' + (S.models.find((m) => m.id === planet().model) || {}).name + ')' : '');
+    keepWarm();
+    drawUsage();
   }
 
   /** The planet in the sky that wears the ring: the model you're talking to. */
@@ -449,7 +451,8 @@
     if (!ps.some((p) => p.key === S.planet)) S.planet = ps[0] ? ps[0].key : null;
     ps.forEach((p, i) => {
       const t = ps.length > 1 ? i / (ps.length - 1) : 0.5;
-      const b = h('button', { class: 'planet', role: 'radio', 'aria-checked': String(p.key === S.planet), title: p.name + ': ' + p.about + (i < 9 ? '  (' + ALT + ' ' + (i + 1) + ')' : ''),
+      const cost = costWords(p.model);
+      const b = h('button', { class: 'planet', role: 'radio', 'aria-checked': String(p.key === S.planet), title: p.name + ': ' + p.about + (cost ? ' Uses ' + cost + '.' : '') + (i < 9 ? '  (' + ALT + ' ' + (i + 1) + ')' : ''),
         style: { '--hue': p.hue, '--y': (-Math.sin(t * Math.PI) * 14).toFixed(1) + 'px' }, onclick: () => choose(p.key) }, h('i'), h('span', { text: p.name }));
       box.append(b);
     });
@@ -733,13 +736,24 @@
   function remaining() {
     const me = S.me || {};
     if (me.per_day == null || me.today == null) return '';
-    return Math.max(0, me.per_day - me.today) + ' of ' + me.per_day + ' left today';
+    const unit = S.profile === 'personal' && me.unit === 'credits' ? ' credits' : '';
+    return Math.max(0, me.per_day - me.today) + ' of ' + me.per_day + unit + ' left today';
+  }
+
+  /** The free credits a model uses for each request ('' when there's no such thing here). */
+  function costOf(id) {
+    const m = S.models.find((x) => x.id === id);
+    return S.profile === 'personal' && m && m.cost != null ? m.cost : null;
+  }
+  function costWords(id) {
+    const c = costOf(id);
+    return c == null ? '' : c === 0 ? 'free' : c === 1 ? '1 credit a request' : c + ' credits a request';
   }
 
   async function refreshUsage() {
     if (S.profile === 'enterprise') {
       const r = await call('GET', '/helios/v1/models');
-      if (r.status === 200 && r.data.you) Object.assign(S.me, { today: r.data.you.today, per_day: r.data.you.per_day });
+      if (r.status === 200 && r.data.you) Object.assign(S.me, { today: r.data.you.today, per_day: r.data.you.per_day, companyToday: r.data.you.enterprise_today });
     } else {
       const r = await call('GET', '/helios/v1/me');
       if (r.status === 200) Object.assign(S.me, { today: r.data.today, per_day: r.data.per_day, key: r.data.key });
@@ -754,6 +768,9 @@
       u.hidden = false;
       $('usage-fill').style.width = Math.min(100, (100 * me.today) / Math.max(1, me.per_day)).toFixed(1) + '%';
       $('usage-text').textContent = remaining();
+      const p = planet(), c = p ? costWords(p.model) : '', run = S.models.find((m) => m.kind === 'run');
+      const tools = run && p && !p.code && costOf(run.id) ? ' (and ' + costOf(run.id) + ' for each Kepler, Hermes or Orion step)' : '';
+      $('usage-cost').textContent = c ? (S.models.find((m) => m.id === p.model) || p).name + ' uses ' + c + tools + '.' : '';
     }
     if (!S.busy) $('status').textContent = remaining();
     const who = $('who');
@@ -774,7 +791,10 @@
       if (r.status !== 200) { S.models = []; toast(failure(r).message); return; }
       models = (r.data.data || []).map((m) => ({ id: m.id, name: m.name || m.id, about: m.about, kind: m.kind || (/^hyperion/.test(m.id) ? 'run' : 'chat'),
         line: m.line || String(m.id).split('-').pop() }));
-      S.me = Object.assign(S.me || {}, { today: r.data.you ? r.data.you.today : null, per_day: r.data.you ? r.data.you.per_day : null, enterpriseName: r.data.you ? r.data.you.name : '' });
+      const you = r.data.you || {};
+      S.me = Object.assign(S.me || {}, { today: you.today != null ? you.today : null, per_day: you.per_day != null ? you.per_day : null,
+        enterpriseName: you.enterprise || you.name || '', keyName: you.name || '', company: you.enterprise || '', companyToday: you.enterprise_today,
+        companyPerDay: you.enterprise_per_day, keyUntil: you.until || null });
     } else {
       const r = await call('GET', '/helios/v1/me');
       if (r.status === 401 && HOST === 'web') { S.models = []; S.noGithub = r.data && r.data.github === false; return 'signin'; }
@@ -785,7 +805,22 @@
     S.models = models;
     S.planet = prefs['planet.' + S.profile] || null;
     await loadChats();
-    if (models.length) wakeAll();
+    if (models.length) keepWarm(true);
+  }
+
+  /** Wake the model you're about to ask (and Kepler, Hermes and Orion, which it uses as tools): when Helios opens,
+   *  when you pick a model, and again every minute while you type, so it's up by the time you press send. Only that
+   *  one: waking all of them each time would keep big GPUs running for nothing. */
+  const warmAt = {};
+  function keepWarm(now) {
+    const p = planet();
+    if (!p) return;
+    const run = S.models.find((m) => m.kind === 'run');
+    for (const id of [p.model].concat(run && !p.code ? [run.id] : [])) {
+      if (!now && Date.now() - (warmAt[id] || 0) < 60000) continue;
+      warmAt[id] = Date.now();
+      wakeAll(id);
+    }
   }
 
   async function wakeAll(model = 'all') {
@@ -824,12 +859,24 @@
     const me = S.me || {};
     const rows = S.models.map((m) => {
       const st = S.states[m.id];
-      return h('div', { class: 'row', style: { '--hue': hueOf(m.id) } }, h('i'), h('span', { class: 'grow', text: m.name }),
+      return h('div', { class: 'row', style: { '--hue': hueOf(m.id) } }, h('i'), h('span', { class: 'grow', text: m.name }, costOf(m.id) != null ? h('small', { class: 'cost', text: costWords(m.id) }) : null),
         h('small', { class: st === 'awake' ? 'state-awake' : st === 'waking' || st === 'woken' ? 'state-waking' : '', text: st === 'awake' ? 'awake' : st === 'waking' || st === 'woken' ? 'waking up' : st ? st : '' }),
         h('button', { class: 'mini', text: 'Wake', title: 'Start it now, so it\'s ready when you ask', onclick: () => wakeAll(m.id) }));
     });
     body.append(sec('Models', rows.length ? rows : h('p', { text: setupNote() }),
-      rows.length ? h('p', { text: 'They only run while they\'re answering. After a quiet spell the first answer takes a few minutes; Helios wakes them as you open it.' }) : null));
+      rows.length ? h('p', { text: 'They only run while they\'re answering. After a quiet spell the first answer takes a minute or two; Helios wakes the one you pick as you open it and while you type.' }) : null,
+      rows.length && S.profile === 'personal' && me.unit === 'credits' ? h('p', { text: 'Free use is ' + me.per_day + ' credits a day. A bigger model uses more of them for each request. They come back at midnight UTC.' }) : null));
+    if (S.profile === 'enterprise' && me.keyName) {
+      const lines = [(me.company ? 'This key is ' + me.keyName + '\'s, at ' + me.company + '.' : 'This key is ' + me.keyName + '\'s.') +
+                     ' It opens ' + (S.models.length ? S.models.map((m) => m.name).join(', ') : 'no models right now') + '.',
+                     'Today: ' + me.today + ' of ' + me.per_day + ' requests' + (me.company && me.companyPerDay ? ', and ' + me.company + ' together ' + me.companyToday + ' of ' + me.companyPerDay : '') + '.'];
+      if (me.keyUntil) lines.push('It works until ' + new Date(me.keyUntil * 1000).toLocaleDateString() + '.');
+      body.append(sec('Your company', lines.map((t) => h('p', { text: t }))));
+    }
+    if (HOST === 'web' && S.profile === 'personal' && me.manage) {
+      body.append(sec('Enterprises', h('p', { text: 'You run this website: make enterprise keys, and choose which models each company\'s keys open.' }),
+        h('a', { class: 'btn btn-ghost', href: me.manage, target: '_blank', rel: 'noopener noreferrer', text: 'Manage enterprises' })));
+    }
 
     if (HOST === 'web' && S.profile === 'personal' && me.who) {
       body.append(sec('Your key', h('p', { text: me.key ? 'Your key starts ' + me.key.start + '. Making a new one stops the old one.' : 'A key lets the Helios app on your computer use your account: ' + (me.login || 'helios login') + ', then paste it.' + (me.copy === 'backup' ? ' A key made here works with this backup website only.' : '') }),
@@ -1188,7 +1235,7 @@
     $('file').addEventListener('change', (e) => { attach([...e.target.files]); e.target.value = ''; });
     for (const b of document.querySelectorAll('.profile button')) b.addEventListener('click', () => switchProfile(b.dataset.profile));
     const input = $('input');
-    input.addEventListener('input', autosize);
+    input.addEventListener('input', () => { autosize(); if (input.value.trim()) keepWarm(); });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
       else if (e.key === 'ArrowUp' && !input.value && editLast()) e.preventDefault();

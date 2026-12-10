@@ -51,12 +51,23 @@ async function run(endpoint, key, input, { timeout = 600000, onWait } = {}) {
 /** A vLLM endpoint's OpenAI-style address. */
 const openaiUrl = (endpoint) => API.replace('%s', endpoint) + '/openai/v1';
 
+/** An OpenAI-style request to a vLLM endpoint, sent as a job (RunPod's vLLM worker takes {openai_route, openai_input}).
+ *  A job waits through a wake-up; the direct route (/openai/v1/...) gives up after about 100 seconds while the
+ *  model is still loading, which is how a first question after a quiet spell used to fail. */
+async function openai(endpoint, key, route, input, { onWait } = {}) {
+  const out = await run(endpoint, key, input === undefined ? { openai_route: route } : { openai_route: route, openai_input: input }, { timeout: 1500000, onWait });
+  const d = Array.isArray(out) ? (out.find((x) => x && typeof x === 'object' && (x.choices || x.data || x.error)) || out[0] || {}) : (out || {});
+  if (d && d.error) throw new HeliosError(typeof d.error === 'string' ? d.error : (d.error.message || 'the model said no'));
+  return d;
+}
+
 const _models = {};
 /** The model to ask on a vLLM endpoint: the one whose name starts with `prefer` (phaethon-nyx, phaethon-code), else the first. */
 async function modelOf(endpoint, key, prefer) {
   const k = endpoint + '|' + prefer;
   if (!_models[k]) {
-    const d = await request(openaiUrl(endpoint) + '/models', { key, timeout: 300000 });
+    let d;
+    try { d = await openai(endpoint, key, '/v1/models'); } catch (e) { d = await request(openaiUrl(endpoint) + '/models', { key, timeout: 300000 }); }
     const ids = (d.data || []).map((m) => m.id);
     _models[k] = ids.find((i) => String(i).startsWith(prefer)) || ids[0];
     if (!_models[k]) throw new HeliosError('that endpoint has no model on it yet');
@@ -71,7 +82,7 @@ async function chat(endpoint, key, messages, { tools, prefer = 'phaethon', think
   const model = await modelOf(endpoint, key, prefer);
   const body = { model, messages, max_tokens: most, chat_template_kwargs: { enable_thinking: !!think } };
   if (tools && tools.length) Object.assign(body, { tools, tool_choice: 'auto' });
-  const d = await request(openaiUrl(endpoint) + '/chat/completions', { method: 'POST', key, body, timeout: 600000 });
+  const d = await openai(endpoint, key, '/v1/chat/completions', body);
   const msg = (d.choices && d.choices[0] && d.choices[0].message) || {};
   msg.content = String(msg.content || '').replace(/<think>[\s\S]*?<\/think>\s*/g, '').trim();
   return msg;
@@ -196,4 +207,4 @@ async function aegisWake(cfg, model = 'all', hold = 180) {
 /** The same gateway calls with a Helios key: to /helios/v1/ on the website the key is from (the main one, or the backup). */
 const viaKey = (cfg) => ({ ...cfg, site: cfg.heliosSite || cfg.site, aegis: cfg.helios, gatewayPath: '/helios/v1/' });
 
-module.exports = { run, chat, site, request, openaiUrl, setApi, aegis, aegisRun, aegisChat, wake, aegisWake, viaKey, HeliosError };
+module.exports = { run, chat, openai, site, request, openaiUrl, setApi, aegis, aegisRun, aegisChat, wake, aegisWake, viaKey, HeliosError };
