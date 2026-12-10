@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1
+- The app's sky is an orrery: Sol low in the corner with fine corona rays, and the models going round it as small
+  planets in their own colours (the one you're talking to wears a ring), over crisp stars and the galaxy's band. No
+  more soft gradient blobs, glows or chat bubbles: solid colours, rings, and your messages as a › prompt line.
+- A long chat no longer pushes the message box off the bottom of the window.
+
 ## 1.2.0
 - The Helios app: `helios app` opens it in your browser, and the website has it at /helios/app with nothing to
   install. One design for both: a sky of stars that drifts behind glass, each model in its own colour, and Sol's
