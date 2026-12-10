@@ -1,9 +1,11 @@
 # Changelog
 
 ## 1.3.1
-- Sol, redrawn: a detailed 64-square pixel sun with a face (eyes with a catchlight, blush, a smile), a lit, dithered
-  ball and sixteen rays, the same Sol as the website's mascot. It's the app's icon, and `art/` has it as PNGs for
-  a logo (`tools/make_sol.py` draws them all).
+- Sol, redrawn as a mark: geometric, in round-ended strokes, with six-fold symmetry, in the sun's colours. A gold
+  core with a pale ring, an amber corona ring and twelve dashes round it, then 24 rays in a rhythm: six long ones
+  broken in two (amber, then deep orange), six middle ones, and twelve short gold ones each with a spark beyond.
+  Small (a tab's icon), the fine parts step back and the main rays get bolder. It's the app's icon, and `art/` has
+  it as 1024 x 1024 PNGs for a logo (`tools/make_sol.py` draws them all).
 - On the website, "I have an enterprise key" can't be used to get past signing in any more: without a key, it
   goes back to the sign-in. Switching to Personal when you're signed out asks you to sign in, and an app that
   was left on Enterprise without its key starts on Personal.
