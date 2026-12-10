@@ -1,166 +1,165 @@
 'use strict';
-// The sky behind Helios: an orrery. Sol sits low in the far corner, a real star with fine corona rays, and the models
-// go round it on thin orbits, each a small planet in its own colour, lit on the side that faces Sol: Phaethon
-// closest (he drove the sun's chariot), then Kepler, Hermes, Orion and Phaethon Code. The inner ones go round
-// faster, as planets do. The model you're talking to wears a ring, and Sol's rays reach further while a model
-// works. Behind it all, crisp stars in three depths and the faint band of the galaxy, made of stars, not paint.
-// It pauses when the tab is hidden, keeps the middle of the screen dark for reading, and with "reduce motion"
-// it's a still picture.
+// The page behind Helios: the website's paper and grid, with an orrery drawn on it in square pixels, like the
+// website's pixel art. Sol sits low in the far corner, a pixel sun whose rays reach further while a model works,
+// and the models go round it on dotted orbits, each a small pixel planet in its own colour, lit on the side that
+// faces Sol: Phaethon closest (he drove the sun's chariot), then Kepler, Hermes, Orion and Phaethon Code. The inner
+// ones go round faster, as planets do. The model you're talking to wears a ring. A few star marks, as on a star
+// chart, stay out of the middle where the words are. Dark mode is the same drawing at night. It pauses when the
+// tab is hidden, and with "reduce motion" it's a still picture.
 
 (function () {
   const canvas = document.getElementById('space');
   if (!canvas) return;
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const ctx = canvas.getContext('2d');
   const still = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const TINTS = ['255,255,255', '214,226,255', '255,236,205', '255,222,236', '214,255,246'];
-  // name, colour, orbit size (as a share of the sky), seconds to go round
+  const night = window.matchMedia('(prefers-color-scheme: dark)');
+  const CELL = 4;                                   // CSS pixels in one of the drawing's squares
+  // name, colour by day, colour at night, orbit size (as a share of the page), seconds to go round
   const PLANETS = [
-    ['phaethon', '#f2709a', 0.2, 260], ['kepler', '#8c8cff', 0.33, 420], ['hermes', '#ffb36b', 0.47, 610],
-    ['orion', '#5fd3c6', 0.62, 830], ['code', '#c3e88d', 0.78, 1100],
+    ['phaethon', '#e04e7f', '#f2709a', 0.2, 260], ['kepler', '#6b6bf0', '#8c8cff', 0.33, 420], ['hermes', '#2f9be0', '#6ec3ff', 0.47, 610],
+    ['orion', '#8f5ee6', '#b58cff', 0.62, 830], ['code', '#55a632', '#9fd86b', 0.78, 1100],
   ];
-  let w = 0, h = 0, dpr = 1, stars = [], last = 0, raf = 0;
-  let mood = 'idle', reach = 1, focus = 'phaethon', streak = null, nextStreak = 0;
+  const SUN = { core: '#fff3b8', body: '#ffd24a', edge: '#f5ab27', rim: '#d9821a' };
+  const lo = document.createElement('canvas');       // the drawing, one pixel a square; scaled up without smoothing
+  const g = lo.getContext('2d');
+  const sky = document.createElement('canvas');      // the still part (orbits and star marks), drawn again only when it changes
+  const sg = sky.getContext('2d');
+  let w = 0, h = 0, dpr = 1, lw = 0, lh = 0, last = 0, raf = 0, skyKey = '';
+  let mood = 'idle', reach = 1, focus = 'phaethon';
   const born = performance.now() - Math.random() * 600000;              // (the planets start somewhere along the way)
 
-  function rand(a, b) { return a + Math.random() * (b - a); }
-  function gauss() { return (Math.random() + Math.random() + Math.random() + Math.random() - 2) / 2; }
-
-  function seed() {
-    const n = Math.min(1100, Math.round((w * h) / 1900));
-    stars = [];
-    for (let i = 0; i < n; i++) {
-      // a third of them crowd along the galaxy's band, a long diagonal across the sky
-      let x = Math.random(), y = Math.random();
-      if (i % 3 === 0) { const t = Math.random(); x = t; y = 0.95 - t * 0.85 + gauss() * 0.09; }
-      const depth = i % 9 === 0 ? 2 : i % 3 === 1 ? 1 : 0;
-      const bright = i % 97 === 0;
-      stars.push({ x, y, depth, r: bright ? 1.5 : [0.5, 0.8, 1.15][depth] * rand(0.75, 1.25), a: bright ? 1 : rand(0.25, 0.85),
-        tw: rand(0.3, 1.4), ph: rand(0, Math.PI * 2), tint: TINTS[(Math.random() * TINTS.length) | 0], spikes: bright });
-    }
-  }
+  const dark = () => night.matches;
+  const inkRGB = () => (dark() ? '232,232,240' : '17,17,19');
+  const hueOf = (p) => (dark() ? p[2] : p[1]);
 
   function size() {
-    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
     w = window.innerWidth; h = window.innerHeight;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
-    if (!stars.length) seed();
+    lw = Math.ceil(w / CELL); lh = Math.ceil(h / CELL);
+    lo.width = sky.width = lw; lo.height = sky.height = lh;
+    skyKey = '';
     if (still.matches) frame(performance.now());
   }
 
-  // Sol's place, and the orbits' (ellipses: the system seen a little from above)
+  // Sol's place, and the orbits' (ellipses: the system seen a little from above, leaning across the page)
   function sol() {
-    const W = canvas.width, H = canvas.height, R = Math.max(W, H);
-    return { x: W * 0.992, y: H * 0.985, r: R * 0.034, span: R * 1.2, tilt: 0.4, lean: -0.42 };
+    const R = Math.max(lw, lh);
+    return { x: lw * 0.985, y: lh * 0.975, r: Math.max(9, Math.round(R * 0.045)), span: R * 1.15, tilt: 0.4, lean: -0.42 };
+  }
+  function place(S, rx, ry, a) {
+    const x = Math.cos(a) * rx, y = Math.sin(a) * ry, c = Math.cos(S.lean), s = Math.sin(S.lean);
+    return [S.x + x * c - y * s, S.y + x * s + y * c];
+  }
+  // a seeded number, so the star marks stay put
+  function seeded(n) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+
+  // the still part: dotted orbits, and star marks (little crosses by day, dots and crosses at night)
+  function drawSky() {
+    sg.clearRect(0, 0, lw, lh);
+    const S = sol(), ink = inkRGB();
+    for (const p of PLANETS) {
+      const rx = S.span * p[3], ry = rx * S.tilt, on = p[0] === focus;
+      sg.fillStyle = on ? hueOf(p) : 'rgba(' + ink + ',' + (dark() ? 0.2 : 0.16) + ')';
+      const steps = Math.ceil(Math.PI * 2 * rx * 1.2);
+      let px = -1, py = -1, n = 0;
+      for (let i = 0; i < steps; i++) {
+        const [x, y] = place(S, rx, ry, (i / steps) * Math.PI * 2);
+        const X = Math.round(x), Y = Math.round(y);
+        if (X === px && Y === py) continue;
+        px = X; py = Y; n++;
+        if (X < 0 || Y < 0 || X >= lw || Y >= lh) continue;
+        if (n % 3 !== 2) sg.fillRect(X, Y, 1, 1);                  // dotted: two on, one off
+      }
+    }
+    const count = Math.round((lw * lh) / (dark() ? 380 : 1500));
+    for (let i = 0; i < count; i++) {
+      const x = Math.floor(seeded(i) * lw), y = Math.floor(seeded(i + 9999) * lh);
+      const mid = Math.abs(x / lw - 0.5);
+      if (mid < 0.24 && seeded(i + 777) > 0.25) continue;               // the middle, where the words are, stays quiet
+      const big = seeded(i + 4242) > (dark() ? 0.9 : 0.7);
+      const a = dark() ? 0.25 + seeded(i + 31) * 0.55 : 0.08 + seeded(i + 31) * 0.1;
+      sg.fillStyle = 'rgba(' + ink + ',' + a.toFixed(3) + ')';
+      if (big) { sg.fillRect(x - 1, y, 3, 1); sg.fillRect(x, y - 1, 1, 3); }
+      else sg.fillRect(x, y, 1, 1);
+    }
   }
 
-  // How much of a star to show: less in the middle column, where the words are
-  function quiet(x) {
-    const d = Math.abs(x - 0.5);
-    return d > 0.32 ? 1 : 0.45 + (d / 0.32) * 0.55;
+  // a pixel disc: lit side, shaded side, and an outline
+  function planet(x, y, r, hue, toward) {
+    const ink = inkRGB(), R = r + 1;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d > R + 0.2) continue;
+      if (d > r + 0.2) { g.fillStyle = 'rgba(' + ink + ',0.8)'; }
+      else {
+        const lit = (dx * Math.cos(toward) + dy * Math.sin(toward)) / Math.max(1, r);
+        g.fillStyle = lit < -0.25 ? mix(hue, dark() ? '#111113' : '#111113', 0.38) : hue;
+      }
+      g.fillRect(Math.round(x + dx), Math.round(y + dy), 1, 1);
+    }
+  }
+
+  /** Sol in pixels, onto any 2D context drawn one unit a square: a disc in bands, rays that reach as far as `reach`. */
+  function paintSun(c, cx, cy, r, t, rch, quiet) {
+    const rays = 16;
+    for (let i = 0; i < rays; i++) {
+      const a = (i / rays) * Math.PI * 2 + (quiet ? 0 : t * 0.02);
+      const len = r * (i % 2 ? 0.32 : 0.62) * rch * (1 + (quiet ? 0 : 0.08 * Math.sin(t * 0.9 + i)));
+      c.fillStyle = i % 2 ? SUN.body : SUN.edge;
+      for (let k = 0; k <= len; k++) {
+        const d = r + 2 + k;
+        const x = Math.round(cx + Math.cos(a) * d), y = Math.round(cy + Math.sin(a) * d);
+        c.fillRect(x, y, 1, 1);
+        if (i % 2 === 0 && k < len * 0.6) c.fillRect(x + (Math.abs(Math.cos(a)) < 0.7 ? 1 : 0), y + (Math.abs(Math.cos(a)) < 0.7 ? 0 : 1), 1, 1);
+      }
+    }
+    for (let dy = -r - 1; dy <= r + 1; dy++) for (let dx = -r - 1; dx <= r + 1; dx++) {
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d > r + 1.2) continue;
+      c.fillStyle = d > r + 0.2 ? SUN.rim : d < r * 0.45 ? SUN.core : d < r * 0.8 ? SUN.body : SUN.edge;
+      c.fillRect(Math.round(cx + dx), Math.round(cy + dy), 1, 1);
+    }
   }
 
   function frame(t) {
     const dt = last ? Math.min(0.05, (t - last) / 1000) : 0;
     last = t;
-    const W = canvas.width, H = canvas.height, s = t / 1000;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = '#05060f';
-    ctx.fillRect(0, 0, W, H);
-
-    // the stars: each depth drifts at its own speed; the brightest have four fine spikes
-    const speed = [0.0018, 0.0036, 0.0072];
-    for (const st of stars) {
-      if (!still.matches) {
-        st.x -= speed[st.depth] * dt;
-        if (st.x < -0.01) st.x += 1.02;
-      }
-      const a = st.a * (0.7 + 0.3 * Math.sin(s * st.tw + st.ph)) * quiet(st.x);
-      const x = st.x * W, y = st.y * H, r = st.r * dpr;
-      ctx.fillStyle = 'rgba(' + st.tint + ',' + a.toFixed(3) + ')';
-      if (r < 1.1) ctx.fillRect(x, y, r * 1.6, r * 1.6);
-      else { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
-      if (st.spikes) {
-        const L = 7 * dpr;
-        ctx.strokeStyle = 'rgba(' + st.tint + ',' + (a * 0.55).toFixed(3) + ')';
-        ctx.lineWidth = 0.6 * dpr;
-        ctx.beginPath(); ctx.moveTo(x - L, y); ctx.lineTo(x + L, y); ctx.moveTo(x, y - L); ctx.lineTo(x, y + L); ctx.stroke();
-      }
-    }
-
-    // the orbits and the planets
-    const S = sol();
-    const goal = mood === 'working' ? 1.6 : mood === 'waking' ? 1.3 + Math.sin(t / 900) * 0.1 : 1;
+    const key = [lw, lh, focus, dark()].join('|');
+    if (key !== skyKey) { skyKey = key; drawSky(); }
+    const S = sol(), s = t / 1000, quiet = still.matches;
+    const goal = mood === 'working' ? 1.7 : mood === 'waking' ? 1.35 + Math.sin(t / 900) * 0.1 : 1;
     reach += (goal - reach) * Math.min(1, dt * 1.5 || 1);
-    ctx.save();
-    ctx.translate(S.x, S.y);
-    ctx.rotate(S.lean);
-    for (const [name, hue, k, period] of PLANETS) {
-      const rx = S.span * k, ry = rx * S.tilt;
-      ctx.strokeStyle = name === focus ? hexA(hue, 0.42) : 'rgba(255,255,255,0.075)';
-      ctx.lineWidth = (name === focus ? 1.1 : 0.8) * dpr;
-      ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
-      const ang = -((t - born) / 1000 / period) * Math.PI * 2 - k * 7;
-      const px = Math.cos(ang) * rx, py = Math.sin(ang) * ry;
-      const pr = (2.6 + k * 2.2) * dpr;
-      // the planet: its colour on the side facing Sol, darker away from it
-      const toward = Math.atan2(-py, -px);
-      ctx.fillStyle = hexA(hue, 0.9);
-      ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(5,6,15,0.55)';
-      ctx.beginPath(); ctx.arc(px, py, pr, toward + Math.PI / 2, toward + Math.PI * 1.5); ctx.fill();
-      if (name === focus) {
-        ctx.strokeStyle = hexA(hue, 0.85);
-        ctx.lineWidth = 1 * dpr;
-        ctx.beginPath(); ctx.ellipse(px, py, pr * 2.3, pr * 0.8, -0.35, 0, Math.PI * 2); ctx.stroke();
-      }
-    }
-    ctx.restore();
-
-    // Sol: a star, darker at its edge, with fine corona rays that reach further while a model works
-    ctx.save();
-    ctx.translate(S.x, S.y);
-    const rays = 48;
-    for (let i = 0; i < rays; i++) {
-      const a = (i / rays) * Math.PI * 2 + (still.matches ? 0 : s * 0.01);
-      const len = S.r * (1.25 + 0.9 * (0.5 + 0.5 * Math.sin(i * 2.7 + s * 0.35))) * reach;
-      ctx.strokeStyle = 'rgba(255,200,110,' + (0.16 + 0.1 * Math.sin(i * 1.3)).toFixed(3) + ')';
-      ctx.lineWidth = (i % 4 === 0 ? 1.2 : 0.7) * dpr;
-      ctx.beginPath(); ctx.moveTo(Math.cos(a) * S.r * 1.05, Math.sin(a) * S.r * 1.05); ctx.lineTo(Math.cos(a) * (S.r + len), Math.sin(a) * (S.r + len)); ctx.stroke();
-    }
-    const disc = ctx.createRadialGradient(-S.r * 0.2, -S.r * 0.2, 0, 0, 0, S.r);      // (limb darkening: real suns are dimmer at the edge)
-    disc.addColorStop(0, '#fff6dc');
-    disc.addColorStop(0.55, '#ffd27a');
-    disc.addColorStop(1, '#f39a4a');
-    ctx.fillStyle = disc;
-    ctx.beginPath(); ctx.arc(0, 0, S.r, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-
-    // now and then a meteor, quick and far away
-    if (!still.matches) {
-      if (!nextStreak) nextStreak = t + rand(12000, 25000);
-      if (!streak && t > nextStreak) {
-        streak = { x: rand(0.55, 1.0) * W, y: rand(0, 0.4) * H, ang: rand(0.25, 0.5), len: rand(80, 150) * dpr, born: t, life: rand(600, 900) };
-        nextStreak = t + rand(20000, 45000);
-      }
-      if (streak) {
-        const k = (t - streak.born) / streak.life;
-        if (k >= 1) streak = null;
-        else {
-          const d = k * streak.len * 2.2, fade = Math.sin(k * Math.PI);
-          const hx = streak.x - Math.cos(streak.ang) * d, hy = streak.y + Math.sin(streak.ang) * d;
-          ctx.strokeStyle = 'rgba(235,240,255,' + (0.6 * fade).toFixed(3) + ')';
-          ctx.lineWidth = 1 * dpr;
-          ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.cos(streak.ang) * streak.len * 0.5, hy - Math.sin(streak.ang) * streak.len * 0.5); ctx.stroke();
+    g.clearRect(0, 0, lw, lh);
+    g.drawImage(sky, 0, 0);
+    for (const p of PLANETS) {
+      const rx = S.span * p[3], ry = rx * S.tilt;
+      const ang = -((t - born) / 1000 / p[4]) * Math.PI * 2 - p[3] * 7;
+      const [x, y] = place(S, rx, ry, ang);
+      const r = Math.round(1.5 + p[3] * 3);
+      if (x < -8 || y < -8 || x > lw + 8 || y > lh + 8) continue;
+      planet(x, y, r, hueOf(p), Math.atan2(S.y - y, S.x - x));
+      if (p[0] === focus) {                                               // the one you're talking to wears a ring
+        g.fillStyle = hueOf(p);
+        const steps = 60;
+        for (let i = 0; i < steps; i++) {
+          const a = (i / steps) * Math.PI * 2;
+          g.fillRect(Math.round(x + Math.cos(a) * (r + 4) * 1.6), Math.round(y + Math.sin(a) * (r + 4) * 0.55 - Math.cos(a) * 1.2), 1, 1);
         }
       }
     }
-    if (!still.matches && !document.hidden) raf = requestAnimationFrame(frame);
+    paintSun(g, S.x, S.y, S.r, s, reach, quiet);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(lo, 0, 0, lw * CELL * dpr, lh * CELL * dpr);
+    if (!quiet && !document.hidden) raf = requestAnimationFrame(frame);
   }
 
-  function hexA(hex, a) {
-    const n = parseInt(hex.slice(1), 16);
-    return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+  function mix(a, b, k) {
+    const A = parseInt(a.slice(1), 16), B = parseInt(b.slice(1), 16);
+    const ch = (sh) => Math.round(((A >> sh) & 255) * (1 - k) + ((B >> sh) & 255) * k);
+    return 'rgb(' + ch(16) + ',' + ch(8) + ',' + ch(0) + ')';
   }
 
   function go() {
@@ -172,14 +171,16 @@
 
   window.addEventListener('resize', size);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) go(); });
-  if (still.addEventListener) still.addEventListener('change', go);
+  for (const m of [still, night]) if (m.addEventListener) m.addEventListener('change', () => { skyKey = ''; go(); });
   size();
   go();
 
   window.Space = {
     /** 'idle' | 'waking' | 'working': how far Sol's rays reach. */
-    mood(m) { mood = m; if (still.matches) { reach = m === 'working' ? 1.6 : m === 'waking' ? 1.3 : 1; frame(performance.now()); } },
+    mood(m) { mood = m; if (still.matches) { reach = m === 'working' ? 1.7 : m === 'waking' ? 1.35 : 1; frame(performance.now()); } },
     /** Which model's planet wears the ring: 'phaethon', 'kepler', 'hermes', 'orion' or 'code'. */
     focus(name) { focus = name; if (still.matches) frame(performance.now()); },
+    paintSun,
+    SUN,
   };
 })();

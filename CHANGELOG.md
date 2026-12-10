@@ -1,6 +1,10 @@
 # Changelog
 
 ## 1.3.0
+- The app looks like the website now: its paper and grid, its ink, its pixel type (Pixelify Sans, included), and the
+  orrery drawn in square pixels on the paper, with Sol as a pixel sun in the corner. Dark mode is the website's
+  night. Signing in on the website starts with HELIOS in 3D pixels with Sol over the dunes inside it.
+- A long chat on a phone no longer comes out wider than the screen.
 - A key from the backup website: `helios login https://NAME.pythonanywhere.com` (the backup's key page shows that
   whole line). Helios then sends that key's requests to the backup, and your Aegis key still goes to the main
   website. Just `helios login` with a backup key? It asks where the key is from. In the app: **Use a Helios key**,

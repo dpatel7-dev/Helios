@@ -22,7 +22,7 @@ const { readCsv, FILE_ARGS } = require('./files');
 
 const APP = path.join(__dirname, '..', 'app');
 const HELIOS_KEY = /^hel_[a-z0-9]{8}_[A-Za-z0-9_-]{43}$/;
-const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', png: 'image/png' };
+const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', png: 'image/png', woff: 'font/woff' };
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; "
   + "base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const MOST_BODY = 16 * 1024 * 1024;
@@ -315,7 +315,7 @@ function create({ root = process.cwd() } = {}) {
 
   function file(req, res, name) {
     if (!name) name = 'index.html';
-    if (!/^[a-z0-9][a-z0-9.-]{0,40}\.(html|js|css|svg|png)$/.test(name)) return send(res, 404, { error: 'Not here.' });
+    if (!/^[a-z0-9][a-z0-9.-]{0,40}\.(html|js|css|svg|png|woff)$/.test(name)) return send(res, 404, { error: 'Not here.' });
     let data;
     try { data = fs.readFileSync(path.join(APP, name)); } catch { return send(res, 404, { error: 'Not here.' }); }
     const ext = name.split('.').pop();
