@@ -76,15 +76,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   color: #fff3d6;
 }
 .gate-lede { color: var(--ink-2); margin: 14px 0 22px; font-size: 15.5px; line-height: 1.55; }
-.gate-form { display: grid; gap: 10px; }
-.gate-form label { color: var(--ink-2); font-size: 13.5px; }
-.gate-form input {
-  width: 100%; padding: 13px 15px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(3, 4, 14, 0.45); outline: none; font-size: 16px; transition: border-color 160ms, box-shadow 160ms;
-}
-.gate-form input:focus { border-color: #ffc845; }
-.gate-form .digits { font: 600 26px/1 var(--mono); letter-spacing: 0.42em; text-align: center; padding: 15px; }
-.gate-row { display: flex; justify-content: space-between; margin-top: 2px; }
+.gate-go { display: flex; width: 100%; justify-content: center; text-decoration: none; padding: 13px 18px; font-size: 15px; }
 .gate-error { min-height: 1.4em; color: #ff9db4; font-size: 13.5px; margin: 12px 0 0; }
 .gate-fine { color: var(--ink-3); font-size: 12.5px; margin: 6px 0 14px; line-height: 1.5; }
 .gate-ent { font-size: 13px; }

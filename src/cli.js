@@ -260,7 +260,7 @@ async function login(o = { _: [] }) {
   }
   const host = (s) => new URL(s).host;
   console.log(L.header('a Helios key: the website\'s models, free, with no RunPod of your own'));
-  console.log(L.dim('  Get one at ' + site + '/helios/key (sign in with your email, then Make a key).'));
+  console.log(L.dim('  Get one at ' + site + '/helios/key (sign in with GitHub, then Make a key).'));
   if (!given) console.log(L.dim('  A key from the backup website? Then: helios login ITS-ADDRESS (the key page shows the whole line).'));
   console.log(L.dim('  It\'s kept in ' + config.file() + ', readable by you only. Nothing shows while you paste.\n'));
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });

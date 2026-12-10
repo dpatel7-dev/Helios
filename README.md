@@ -39,8 +39,8 @@ Serverless: they only run (and only cost) while you're asking something. hyperio
 
 Helios is an app too, the same one in two places:
 
-- **In your browser, nothing to install:** <https://djp7.pythonanywhere.com/helios/app/>. Sign in with your email
-  (it sends you a 6-digit code). Attach .csv files and the models read them.
+- **In your browser, nothing to install:** <https://djp7.pythonanywhere.com/helios/app/>. Sign in with GitHub
+  (no GitHub account? GitHub lets you make one on the way). Attach .csv files and the models read them.
 - **On your computer:** `helios app` opens it in your browser, run by your computer: the models can read .csv files
   from the folder you started it in, and use your connectors (anything that would change something asks you first).
 
@@ -50,9 +50,9 @@ back, and switch between **Personal** and **Enterprise** (with an enterprise key
 does everything (**⌘/** or **Ctrl /** lists it), and there are no function keys to find.
 
 **A free key** for the app on your computer and for `helios` in Terminal: <https://djp7.pythonanywhere.com/helios/key>.
-Sign in with your email, press **Make a key**, then `helios login` and paste it. You get 100 requests a day on the
-website's Nyx models, with no RunPod of your own. The key is shown once; the website keeps only a hash of it, and
-only a hash of your address.
+Sign in with GitHub, press **Make a key**, then `helios login` and paste it. You get 100 requests a day on the
+website's Nyx models, with no RunPod of your own. The key is shown once; the website keeps only a hash of it. From
+GitHub it learns only your public name (never your email, your code or your password).
 
 **A key from the backup website** (the second copy of the website, for when the main one isn't loading) works on
 the backup only, so tell Helios where it's from: `helios login https://NAME.pythonanywhere.com` (the backup's key

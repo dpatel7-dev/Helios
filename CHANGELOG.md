@@ -6,6 +6,8 @@
   website. Just `helios login` with a backup key? It asks where the key is from. In the app: **Use a Helios key**,
   then **Made on the backup website?**.
 - The website's key page shows the exact line to type, and the app says where your key is from.
+- Sign in with GitHub on the website, instead of an email code: one button, and GitHub sends you back signed in
+  (no GitHub account? GitHub lets you make one on the way). Helios only learns your public GitHub name.
 
 ## 1.2.1
 - The app's sky is an orrery: Sol low in the corner with fine corona rays, and the models going round it as small
