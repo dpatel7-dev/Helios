@@ -174,3 +174,31 @@ test('helios --help and a whole run, as a program', async () => {
   const bad = await run([bin, 'kepler', 'trade', '../nope.csv'], { env, cwd: d });
   assert.strictEqual(bad.status, 1);
 });
+
+test('helios login: connecting through the browser, with nothing to copy', async () => {
+  const cli = require('../src/cli');
+  const KEY = 'hel_conn1234_' + 'c'.repeat(43);
+  let asks = 0, answer = 'waiting';
+  const site = http.createServer((q, r) => {
+    const send = (code, o) => { r.writeHead(code, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(o)); };
+    if (q.method === 'POST' && q.url === '/helios/v1/link') return send(200, { code: 'ABCD-2345', ticket: 't'.repeat(43), minutes: 1, url: 'http://x/helios/key?link=ABCD2345' });
+    if (q.url === '/helios/v1/link/' + 't'.repeat(43)) {
+      asks++;
+      if (asks < 3) return send(202, { status: 'waiting' });
+      return answer === 'no' ? send(403, { error: 'Cancelled in the browser.' }) : send(200, { key: KEY, who: '@Dhruv' });
+    }
+    send(404, { error: 'Not here.' });
+  });
+  await new Promise((r) => site.listen(0, '127.0.0.1', r));
+  const base = 'http://127.0.0.1:' + site.address().port;
+  process.env.HELIOS_NO_OPEN = '1';
+  try {
+    assert.deepStrictEqual(await cli.connect(base, { wait: 10, quiet: true }), { key: KEY, who: '@Dhruv' });     // (asked three times)
+    asks = 0; answer = 'no';
+    assert.strictEqual(await cli.connect(base, { wait: 10, quiet: true }), false);
+    const old = http.createServer((q, r) => { r.writeHead(404, { 'Content-Type': 'application/json' }); r.end('{"error":"Not here."}'); });
+    await new Promise((r) => old.listen(0, '127.0.0.1', r));
+    assert.strictEqual(await cli.connect('http://127.0.0.1:' + old.address().port, { wait: 10, quiet: true }), null);   // an older website: paste instead
+    old.close();
+  } finally { site.close(); delete process.env.HELIOS_NO_OPEN; }
+});

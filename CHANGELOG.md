@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.2
+- `helios login` connects through your browser, with nothing to copy: it shows a code and opens the key page; you
+  sign in with GitHub, check the code matches and press **Connect**, and the key comes to Helios by itself. (The
+  website makes the key only when Helios collects it, and keeps only its hash.) `helios login --paste` still takes
+  a key you paste.
+- The first time you type `helios` with nothing set up (from pca, say), it offers to connect right then.
+
 ## 1.3.1
 - Sol, redrawn as a mark: geometric, in round-ended strokes, with six-fold symmetry, in the sun's colours. A gold
   core with a pale ring, an amber corona ring and twelve dashes round it, then 24 rays in a rhythm: six long ones
