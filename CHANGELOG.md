@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.1
+- Sol, redrawn: a detailed 64-square pixel sun with a face (eyes with a catchlight, blush, a smile), a lit, dithered
+  ball and sixteen rays, the same Sol as the website's mascot. It's the app's icon, and `art/` has it as PNGs for
+  a logo (`tools/make_sol.py` draws them all).
+- On the website, "I have an enterprise key" can't be used to get past signing in any more: without a key, it
+  goes back to the sign-in. Switching to Personal when you're signed out asks you to sign in, and an app that
+  was left on Enterprise without its key starts on Personal.
+- When the website hasn't switched its models on yet, the app says how (for the website's owner).
+
 ## 1.3.0
 - The app looks like the website now: its paper and grid, its ink, its pixel type (Pixelify Sans, included), and the
   orrery drawn in square pixels on the paper, with Sol as a pixel sun in the corner. Dark mode is the website's

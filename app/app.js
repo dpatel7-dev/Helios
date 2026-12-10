@@ -628,7 +628,8 @@
   function setupNote() {
     if (HOST === 'desktop' && S.profile === 'personal') return 'Give Helios a key from the website (Details, then Use a Helios key), or set up your own RunPod endpoints with: helios setup';
     if (S.profile === 'enterprise') return 'Add your enterprise key in Details to use your company\'s models.';
-    return S.me && S.me.open === false ? 'The models aren\'t switched on yet on this website. Check back soon.' : 'No models yet.';
+    if (S.me && S.me.open === false) return 'The models aren\'t switched on for this website yet. (Your website? In a PythonAnywhere Bash console: python3 site_helios.py setup, then Reload on the Web tab.)';
+    return 'No models yet.';
   }
 
   function drawRail() {
@@ -802,7 +803,7 @@
     prefs.profile = p;
     savePrefs();
     S.conn = null;
-    await loadProfile();
+    if (await loadProfile() === 'signin' && HOST === 'web') { showGate(); return; }
     drawAll();
   }
 
@@ -870,9 +871,14 @@
     const f = s.querySelector('input, button.btn-sol, button');
     if (f) setTimeout(() => f.focus(), 30);
   }
-  function closeSheet() { $('sheet-veil').hidden = true; $('input').focus(); }
+  function closeSheet() {
+    $('sheet-veil').hidden = true;
+    const then = S.afterSheet;
+    S.afterSheet = null;
+    if (then) then(); else $('input').focus();
+  }
 
-  function enterpriseSheet() {
+  function enterpriseSheet(fromGate) {
     const input = h('input', { type: 'password', placeholder: 'aeg_…', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Enterprise key' });
     const remember = h('input', { type: 'checkbox' });
     const err = h('p', { class: 'err' });
@@ -886,6 +892,7 @@
         if (r.status !== 200) { err.textContent = r.data.error || 'Couldn\'t save it.'; return; }
         S.me.profiles = Object.assign(S.me.profiles || {}, { enterprise: true });
       }
+      S.afterSheet = null;                                                    // (a key: into the app, not back to the sign-in)
       closeSheet();
       S.profile = 'personal';
       await switchProfile('enterprise');
@@ -895,6 +902,7 @@
       input, HOST === 'web' ? h('label', { class: 'check' }, remember, 'Keep it on this browser (otherwise it\'s forgotten when you close the tab)') : null, err,
       h('div', { class: 'sheet-btns' }, h('button', { class: 'btn btn-ghost', text: 'Cancel', onclick: closeSheet }), h('button', { class: 'btn btn-sol', text: 'Use this key', onclick: go })));
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    S.afterSheet = fromGate === true ? showGate : null;                       // no key after all: back to signing in
   }
 
   async function removeEnterprise() {
@@ -1109,7 +1117,7 @@
     S.think = !!prefs.think;
     $('think').setAttribute('aria-checked', String(S.think));
     if (prefs.rail === false && !overlay()) $('app').classList.add('no-rail');
-    S.profile = prefs.profile === 'enterprise' ? 'enterprise' : 'personal';
+    S.profile = prefs.profile === 'enterprise' && (HOST !== 'web' || entKey()) ? 'enterprise' : 'personal';   // (no key here any more: Personal)
     let got = await loadProfile();
     if (got === 'signin') {
       if (entKey()) { S.profile = 'enterprise'; got = await loadProfile(); } else { showGate(); return; }
@@ -1123,7 +1131,15 @@
   }
 
   function wire() {
-    $('gate-enterprise').addEventListener('click', () => { $('gate').hidden = true; $('app').hidden = false; S.profile = 'personal'; S.me = S.me || {}; drawAll(); enterpriseSheet(); });
+    $('gate-enterprise').addEventListener('click', () => {
+      // An enterprise key is the only way past the sign-in here: without one, it comes back (and the website itself
+      // answers nothing to someone signed out anyway)
+      $('gate').hidden = true; $('app').hidden = false; S.profile = 'personal'; S.me = S.me || {};
+      if (entKey()) { switchProfile('enterprise'); return; }
+      S.models = [];
+      drawAll();
+      enterpriseSheet(true);
+    });
     $('new-chat').addEventListener('click', newChat);
     $('toggle-rail').addEventListener('click', toggleRail);
     $('toggle-panel').addEventListener('click', () => openPanel());
