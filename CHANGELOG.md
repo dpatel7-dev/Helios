@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.1
+- Picking Kepler asks Kepler itself: it turns the question into a program and works it out exactly (with an attached
+  .csv table, if there is one), and you see the answer and the program. If it can't turn a question into a
+  calculation, Phaethon answers instead, using Kepler's tools, and says so.
+- What Helios does now shows in the browser's DevTools console (F12, then Console): every request, its answer and how
+  long it took, each wait and each try again. No keys and no words of your messages are written there.
+- A connection that drops for a moment no longer ends a question with "Couldn't reach the website": reading an
+  answer and waking a model try again by themselves (after 1, 3 and 6 seconds), and a question is sent again once.
+- Hermes's new whole-night tool (home_plan) is credited to Hermes.
+
 ## 1.4.0
 - Fixed: a question sent after a quiet spell could fail with "The model didn't answer" while the model was still
   waking up. Questions to Phaethon-Nyx and Phaethon-Code-Nyx now go in as jobs that wait through the wake-up
