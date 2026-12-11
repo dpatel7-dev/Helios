@@ -45,6 +45,10 @@ async function turn(cfg, history, text, { line = cfg.line, think = false, onTool
       ? await api.aegisChat(cfg, [system, ...history], { tools, model, onWait })
       : await api.chat(cfg.endpoints.phaethon, cfg.key, [system, ...history], { tools, think });
     const calls = msg.tool_calls || [];
+    if (!calls.length && !msg.content) {        // never a blank reply
+      history.pop();
+      throw new api.HeliosError('Phaethon ' + (msg.empty || 'didn\'t write anything back') + '. Ask again, or more simply.');
+    }
     history.push(calls.length ? { role: 'assistant', content: msg.content || '', tool_calls: calls } : { role: 'assistant', content: msg.content });
     if (!calls.length) return msg.content;
     for (const c of calls) {

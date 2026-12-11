@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.2
+- Fixed: with "think" on, a model (most often Phaethon Code) could spend every word it was allowed thinking and come
+  back with a blank reply. Thinking now gets room (6,144 words, 8,192 for an enterprise); if a model still runs out,
+  Helios asks it again straight away without thinking. A reply is never blank any more: if a model writes nothing,
+  you're told so, with Try again.
+- "How it thought": when a model thought before answering, its thinking is folded away above the answer. Open it to
+  see what it worked through.
+
 ## 1.4.1
 - Picking Kepler asks Kepler itself: it turns the question into a program and works it out exactly (with an attached
   .csv table, if there is one), and you see the answer and the program. If it can't turn a question into a

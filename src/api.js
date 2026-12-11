@@ -76,15 +76,23 @@ async function modelOf(endpoint, key, prefer) {
 }
 
 /** Phaethon (or Phaethon Code): the reply message {role, content, tool_calls?}. */
-async function chat(endpoint, key, messages, { tools, prefer = 'phaethon', think = false, most = 1500 } = {}) {
+async function chat(endpoint, key, messages, { tools, prefer = 'phaethon', think = false, most } = {}) {
   if (!endpoint) throw new HeliosError('No Phaethon endpoint yet. Run: helios setup');
   if (!key) throw new HeliosError('No RunPod API key yet. Run: helios setup');
   const model = await modelOf(endpoint, key, prefer);
-  const body = { model, messages, max_tokens: most, chat_template_kwargs: { enable_thinking: !!think } };
+  // thinking takes room: with 1,500 words it could think the whole time and never answer
+  const body = { model, messages, max_tokens: most || (think ? 6144 : 1500), chat_template_kwargs: { enable_thinking: !!think } };
   if (tools && tools.length) Object.assign(body, { tools, tool_choice: 'auto' });
   const d = await openai(endpoint, key, '/v1/chat/completions', body);
-  const msg = (d.choices && d.choices[0] && d.choices[0].message) || {};
+  const choice = (d.choices && d.choices[0]) || {};
+  const msg = choice.message || {};
+  const thought = String(msg.reasoning || msg.reasoning_content || '').trim();
   msg.content = String(msg.content || '').replace(/<think>[\s\S]*?<\/think>\s*/g, '').trim();
+  if (!msg.content && !(msg.tool_calls && msg.tool_calls.length)) {
+    if (think) return Object.assign(await chat(endpoint, key, messages, { tools, prefer, think: false }), { thought, retried: true });
+    msg.empty = choice.finish_reason === 'length' ? 'it ran out of room before it wrote an answer' : 'it didn\'t write anything back';
+  }
+  if (thought) msg.thought = thought;
   return msg;
 }
 
@@ -168,8 +176,14 @@ async function aegisChat(cfg, messages, { tools, model = 'phaethon-aegis', most 
     }
   }
   if (d.served_by && onWait) onWait('quick', d.served_by);
-  const msg = (d.choices && d.choices[0] && d.choices[0].message) || {};
+  const choice = (d.choices && d.choices[0]) || {};
+  const msg = choice.message || {};
+  const thought = String(msg.reasoning || msg.reasoning_content || '').trim();
   msg.content = String(msg.content || '').replace(/<think>[\s\S]*?<\/think>\s*/g, '').trim();
+  if (thought) msg.thought = thought;
+  if (!msg.content && !(msg.tool_calls && msg.tool_calls.length)) {
+    msg.empty = choice.finish_reason === 'length' ? 'it ran out of room before it wrote an answer' : 'it didn\'t write anything back';
+  }
   return msg;
 }
 

@@ -149,10 +149,11 @@
   }
 
   /** One answer from a chat model, waiting while it wakes or works (and asking again once if it fails). */
-  async function ask(model, messages, tools, { signal, onWait }) {
-    const body = { model, messages, max_tokens: S.profile === 'enterprise' ? 4096 : 1500 };
+  async function ask(model, messages, tools, { signal, onWait, think = S.think }) {
+    // Thinking takes room: with only 1,500 words a model could think the whole time and never answer (a blank reply).
+    const body = { model, messages, max_tokens: think ? (S.profile === 'enterprise' ? 8192 : 6144) : (S.profile === 'enterprise' ? 4096 : 1500) };
     if (tools.length) Object.assign(body, { tools, tool_choice: 'auto' });
-    body.chat_template_kwargs = { enable_thinking: !!S.think };     // (said both ways: Qwen models think first unless told not to)
+    body.chat_template_kwargs = { enable_thinking: !!think };       // (said both ways: Qwen models think first unless told not to)
     const start = Date.now();
     let again = 1;
     log('asking', model, '-', messages.length, 'messages,', tools.length, 'tools' + (body.chat_template_kwargs.enable_thinking ? ', thinking' : ''));
@@ -181,9 +182,20 @@
       }
       if (r.status === 200) {
         log(model, 'answered in', Math.round((Date.now() - start) / 1000), 's');
-        const msg = (r.data.choices && r.data.choices[0] && r.data.choices[0].message) || {};
+        const choice = (r.data.choices && r.data.choices[0]) || {};
+        const msg = choice.message || {};
+        const thought = String(msg.reasoning || msg.reasoning_content || '').trim();
         msg.content = String(msg.content || '').replace(/<think>[\s\S]*?<\/think>\s*/g, '').trim();
-        return { msg, servedBy: r.data.served_by || '' };
+        if (!msg.content && !(msg.tool_calls && msg.tool_calls.length)) {
+          if (think) {                    // it thought until it ran out of room: ask once more, straight to the answer
+            warn(model, 'thought', choice.finish_reason === 'length' ? 'until it ran out of room' : 'and wrote nothing', '- asking again without thinking');
+            onWait('again');
+            const again = await ask(model, messages, tools, { signal, onWait, think: false });
+            return Object.assign(again, { thought: again.thought || thought, retried: true });
+          }
+          warn(model, 'wrote nothing back (finish:', choice.finish_reason || '?', ')');
+        }
+        return { msg, servedBy: r.data.served_by || '', thought, finish: choice.finish_reason || '' };
       }
       if ((r.status === 502 || (r.status === 404 && !(S.profile === 'enterprise' && r.data.error === 'Not here.'))) && again-- > 0) { warn('that didn\'t work (' + r.status + '): asking again'); onWait('again'); continue; }
       warn('giving up on this question:', r.status, r.data.error || '');
@@ -362,10 +374,19 @@
         S.waiting = { since: S.waiting ? S.waiting.since : Date.now(), text: model.name + ' is thinking.', hue: hueOf(model.id) };
         window.Space && Space.mood('working');
         drawWait();
-        const { msg, servedBy } = await ask(model.id, [{ role: 'system', content: system }, ...apiMessages(chat.history)], tools, { signal: ctrl.signal, onWait });
+        const { msg, servedBy, thought, retried, finish } = await ask(model.id, [{ role: 'system', content: system }, ...apiMessages(chat.history)], tools, { signal: ctrl.signal, onWait });
         const calls = msg.tool_calls || [];
-        chat.history.push(calls.length ? { role: 'assistant', content: msg.content || '', tool_calls: calls, model: model.id }
-          : { role: 'assistant', content: msg.content, model: model.id, served: servedBy });
+        if (!calls.length && !msg.content) {           // never a blank reply: say what happened, and offer to ask again
+          chat.history.push({ role: 'x-note', kind: 'error', again: true, content: model.name + (finish === 'length'
+            ? ' ran out of room before it wrote an answer.' : ' didn\'t write anything back.') + ' Try again, or ask more simply.' });
+          done = true;
+          break;
+        }
+        const said = calls.length ? { role: 'assistant', content: msg.content || '', tool_calls: calls, model: model.id }
+          : { role: 'assistant', content: msg.content, model: model.id, served: servedBy };
+        if (thought) said.thought = thought;
+        if (retried) said.retried = true;
+        chat.history.push(said);
         draw(true);
         if (!calls.length) { done = true; break; }
         for (const c of calls) {
@@ -569,6 +590,7 @@
           box.append(h('div', { class: 'speaker', style: { '--hue': hueOf(m.model) } }, h('i'), h('b', { text: m.by || (mm ? mm.name : m.model || 'Phaethon') })));
           spoke = true;
         }
+        if (m.thought) box.append(thoughtBlock(m.thought, i, m.retried));
         if (m.content) { trail = null; box.append(prose(m.content)); }
         if (m.tool_calls && m.tool_calls.length) {
           if (!trail) { trail = makeTrail(i, live); box.append(trail.el); }
@@ -590,6 +612,16 @@
     if (S.waiting) box.append(waitRow());
     if (keep) requestAnimationFrame(toBottom);
     drawRail();
+  }
+
+  /** What the model thought before it answered: folded away, open it to see. */
+  function thoughtBlock(text, i, retried) {
+    const key = 'th' + i;
+    const open = S.open.has(key) ? S.open.get(key) : false;
+    const head = h('button', { class: 'thought-head', 'aria-expanded': String(open), text: retried ? 'How it thought (it ran out of room, so it answered again without thinking)' : 'How it thought' });
+    const el = h('div', { class: 'thought' + (open ? ' open' : '') }, head, h('div', { class: 'fold' }, h('div', {}, h('div', { class: 'thought-text', text }))));
+    head.addEventListener('click', () => { const o = !el.classList.contains('open'); S.open.set(key, o); el.classList.toggle('open', o); head.setAttribute('aria-expanded', String(o)); });
+    return el;
   }
 
   function prose(text) {
