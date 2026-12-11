@@ -96,11 +96,11 @@
   const say = (how, ...a) => { try { console[how]('%cHelios', 'color:#e04e7f;font-weight:700', ...a); } catch { /* no console */ } };
   const log = (...a) => say('info', ...a);
   const warn = (...a) => say('warn', ...a);
-  function gist(d) {
+  function brief(d) {                    // (what's worth seeing of an answer, for the console)
     const out = {};
-    for (const k of ['error', 'status', 'warming', 'retry', 'id', 'note', 'limit', 'left', 'cost', 'object']) if (d && d[k] !== undefined && d[k] !== '') out[k] = d[k];
+    for (const k of ['error', 'status', 'warming', 'retry', 'id', 'note', 'limit', 'left', 'cost', 'object']) if (d && d[k] != null && d[k] !== '') out[k] = d[k];
     if (d && d.choices) out.answered = true;
-    return out;
+    return Object.keys(out).length ? out : '';
   }
 
   /** One request to the gateway. A dropped connection (the website restarting, a Wi-Fi blip) is tried again by
@@ -134,9 +134,9 @@
     let raw = '';
     try { raw = await res.text(); data = JSON.parse(raw || '{}'); } catch { data = {}; }
     const ms = Math.round(performance.now() - t0);
-    const what = gist(data);
+    const what = brief(data);
     if (res.ok || res.status === 202) log('#' + n, method, path, '->', res.status, 'in', ms, 'ms', what);
-    else warn('#' + n, method, path, '->', res.status, 'in', ms, 'ms', Object.keys(what).length ? what : '(not JSON: ' + raw.slice(0, 120).replace(/\s+/g, ' ') + ')');
+    else warn('#' + n, method, path, '->', res.status, 'in', ms, 'ms', what || '(not JSON: ' + raw.slice(0, 120).replace(/\s+/g, ' ') + ')');
     return { status: res.status, data: data || {}, retry: Number(res.headers.get('retry-after')) || 0 };
   }
 
