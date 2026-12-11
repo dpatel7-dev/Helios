@@ -70,6 +70,7 @@
     id = String(id || '');
     if (/code/.test(id)) return 'var(--m-code)';
     if (/phaethon/.test(id)) return 'var(--m-phaethon)';
+    if (/^kepler/.test(id)) return 'var(--m-kepler)';
     if (/hyperion|kepler|hermes|orion/.test(id)) return 'var(--m-hyperion)';
     return 'var(--ink-3)';
   }
@@ -88,20 +89,54 @@
   // ── talking to /helios/v1 ──────────────────────────────────────────────────────────────────────────────────
   const entKey = () => { try { return sessionStorage.getItem('helios.enterprise') || localStorage.getItem('helios.enterprise') || ''; } catch { return ''; } };
 
-  async function call(method, path, body, signal) {
+  // What Helios does, in the browser's DevTools console (F12, or right-click > Inspect > Console): every request, its
+  // answer and how long it took, the waits and the tries again. Nothing secret is written there: no keys, no
+  // cookies, no messages' words.
+  let reqs = 0;
+  const say = (how, ...a) => { try { console[how]('%cHelios', 'color:#e04e7f;font-weight:700', ...a); } catch { /* no console */ } };
+  const log = (...a) => say('info', ...a);
+  const warn = (...a) => say('warn', ...a);
+  function brief(d) {                    // (what's worth seeing of an answer, for the console)
+    const out = {};
+    for (const k of ['error', 'status', 'warming', 'retry', 'id', 'note', 'limit', 'left', 'cost', 'object']) if (d && d[k] != null && d[k] !== '') out[k] = d[k];
+    if (d && d.choices) out.answered = true;
+    return Object.keys(out).length ? out : '';
+  }
+
+  /** One request to the gateway. A dropped connection (the website restarting, a Wi-Fi blip) is tried again by
+   *  itself for anything that's safe to send twice: reading, and waking a model. */
+  async function call(method, path, body, signal, { tries } = {}) {
     const headers = { 'X-Helios': 'app', Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (HOST === 'web' && S.profile === 'enterprise' && path.startsWith('/helios/v1/') && entKey()) headers.Authorization = 'Bearer ' + entKey();
     if (HOST === 'desktop') headers['X-Helios-Profile'] = S.profile;
+    const n = ++reqs;
+    const t0 = performance.now();
+    const again = tries != null ? tries : method === 'GET' || /\/peachytime$/.test(path) ? 3 : 0;
     let res;
-    try {
-      res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin', signal, cache: 'no-store' });
-    } catch (e) {
-      if (e.name === 'AbortError') throw e;
-      throw new Oops(HOST === 'web' ? 'Couldn\'t reach the website. Check your connection, then try again.' : 'Helios on this computer stopped. Start it again with: helios app');
+    for (let k = 0; ; k++) {
+      try {
+        res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin', signal, cache: 'no-store' });
+        break;
+      } catch (e) {
+        const ms = Math.round(performance.now() - t0);
+        if (e.name === 'AbortError') { log('#' + n, method, path, 'stopped after', ms, 'ms'); throw e; }
+        const wait = [1, 3, 6][k] || 6;
+        warn('#' + n, method, path, 'couldn\'t reach the website after', ms, 'ms:', e.name + ': ' + e.message,
+          navigator.onLine === false ? '(the browser says it\'s offline)' : '', k < again ? '- trying again in ' + wait + ' s' : '- giving up');
+        if (k >= again) {
+          throw new Oops(HOST === 'web' ? 'Couldn\'t reach the website. Check your connection, then try again.' : 'Helios on this computer stopped. Start it again with: helios app', { net: true });
+        }
+        await sleep(wait * 1000, signal);
+      }
     }
     let data = {};
-    try { data = JSON.parse((await res.text()) || '{}'); } catch { data = {}; }
+    let raw = '';
+    try { raw = await res.text(); data = JSON.parse(raw || '{}'); } catch { data = {}; }
+    const ms = Math.round(performance.now() - t0);
+    const what = brief(data);
+    if (res.ok || res.status === 202) log('#' + n, method, path, '->', res.status, 'in', ms, 'ms', what);
+    else warn('#' + n, method, path, '->', res.status, 'in', ms, 'ms', what || '(not JSON: ' + raw.slice(0, 120).replace(/\s+/g, ' ') + ')');
     return { status: res.status, data: data || {}, retry: Number(res.headers.get('retry-after')) || 0 };
   }
 
@@ -120,8 +155,13 @@
     body.chat_template_kwargs = { enable_thinking: !!S.think };     // (said both ways: Qwen models think first unless told not to)
     const start = Date.now();
     let again = 1;
+    log('asking', model, '-', messages.length, 'messages,', tools.length, 'tools' + (body.chat_template_kwargs.enable_thinking ? ', thinking' : ''));
     for (;;) {
-      let r = await call('POST', '/helios/v1/chat/completions', body, signal);
+      let r;
+      try { r = await call('POST', '/helios/v1/chat/completions', body, signal); } catch (e) {
+        if (e.net && again-- > 0) { warn('the question didn\'t get through: sending it again'); onWait('again'); await sleep(3000, signal); continue; }
+        throw e;
+      }
       for (;;) {
         if (r.status === 503 && r.data.warming && Date.now() - start < 25 * 60000) {
           onWait('waking');
@@ -131,6 +171,7 @@
         }
         if (r.status === 202 && r.data.id) {
           onWait(r.data.warming ? 'waking' : 'working');
+          log('job', r.data.id, r.data.warming ? 'waiting for ' + model + ' to wake up' : 'being answered', '-', Math.round((Date.now() - start) / 1000), 's so far');
           if (Date.now() - start > 25 * 60000) throw new Oops('The model still hadn\'t answered after 25 minutes. Try again later.');
           await sleep(1000 * Math.min(30, Math.max(2, Number(r.data.retry) || 5)), signal);
           r = await call('GET', '/helios/v1/chat/jobs/' + encodeURIComponent(r.data.id), undefined, signal);
@@ -139,11 +180,13 @@
         break;
       }
       if (r.status === 200) {
+        log(model, 'answered in', Math.round((Date.now() - start) / 1000), 's');
         const msg = (r.data.choices && r.data.choices[0] && r.data.choices[0].message) || {};
         msg.content = String(msg.content || '').replace(/<think>[\s\S]*?<\/think>\s*/g, '').trim();
         return { msg, servedBy: r.data.served_by || '' };
       }
-      if ((r.status === 502 || (r.status === 404 && !(S.profile === 'enterprise' && r.data.error === 'Not here.'))) && again-- > 0) { onWait('again'); continue; }
+      if ((r.status === 502 || (r.status === 404 && !(S.profile === 'enterprise' && r.data.error === 'Not here.'))) && again-- > 0) { warn('that didn\'t work (' + r.status + '): asking again'); onWait('again'); continue; }
+      warn('giving up on this question:', r.status, r.data.error || '');
       throw failure(r);
     }
   }
@@ -151,7 +194,14 @@
   /** A job on Kepler, Hermes and Orion ({do: ...}): its output, once it's done. */
   async function run(input, { signal, onWait }) {
     const start = Date.now();
-    let r = await call('POST', '/helios/v1/run', { input }, signal);
+    log('running', input.do + (input.name ? ' ' + input.name : ''));
+    let r;
+    try { r = await call('POST', '/helios/v1/run', { input }, signal); } catch (e) {
+      if (!e.net) throw e;
+      warn('that didn\'t get through: sending it again');
+      await sleep(3000, signal);
+      r = await call('POST', '/helios/v1/run', { input }, signal);
+    }
     for (;;) {
       if (r.status === 503 && r.data.warming && Date.now() - start < 20 * 60000) {
         onWait('waking');
@@ -276,17 +326,25 @@
     const model = S.models.find((m) => m.id === p.model) || { id: p.model, name: p.name };
     const runModel = S.models.find((m) => m.kind === 'run');
     const onWait = (state) => {
-      const who = state === 'kit' ? 'Kepler, Hermes and Orion' : model.name;
+      const waking = state === 'waking' || state === 'kepler-waking';
+      const who = state === 'kit' ? 'Kepler, Hermes and Orion' : /^kepler/.test(state) ? 'Kepler' : model.name;
       S.waiting = Object.assign(S.waiting || { since: Date.now() }, {
-        text: state === 'waking' ? who + ' is waking up. After a quiet spell that takes a minute or two.'
+        text: waking ? who + ' is waking up. After a quiet spell that takes a minute or two.'
           : state === 'again' ? 'That didn\'t work. Asking ' + model.name + ' again.' : who + ' is working on it.', hue: hueOf(model.id) });
-      window.Space && Space.mood(state === 'waking' ? 'waking' : 'working');
+      window.Space && Space.mood(waking ? 'waking' : 'working');
       drawWait();
     };
     S.waiting = { since: Date.now(), text: model.name + ' is reading.', hue: hueOf(model.id) };
     draw(true);
     save();
     try {
+      if (p.focus === 'Kepler' && runModel && text.length <= 400) {      // Kepler itself answers: its program, worked out exactly
+        const k = await keplerAnswer(chat, text, runModel, ctrl.signal, onWait);
+        if (k.answered) { chat.history.push(k.message); return; }
+        chat.history.push({ role: 'x-note', kind: 'note', content: 'Kepler couldn\'t turn that into an exact calculation' + (k.why ? ' (' + k.why + ')' : '') +
+          ', so ' + model.name + ' is answering, with Kepler\'s tools.' });
+        draw(true);
+      }
       let kit = null;
       if (runModel && !p.code) {
         try { kit = await kitFor(runModel, ctrl.signal, (s) => onWait(s === 'waking' ? 'waking' : 'kit')); } catch (e) { if (e.name === 'AbortError') throw e; kit = null; }
@@ -338,6 +396,27 @@
       draw(true);
       refreshUsage();
     }
+  }
+
+  /** Kepler answers on its own: it turns the question into a program and works it out exactly (with the attached
+   *  table, if there's one). {answered, message} or {answered: false, why}. */
+  async function keplerAnswer(chat, text, runModel, signal, onWait) {
+    const line = runModel.line || 'nyx';
+    const input = { do: 'ask', question: text };
+    const csv = attachedFor(chat).filter((f) => /\.csv$/i.test(f.name)).pop();
+    if (csv) Object.assign(input, { table: csv.text, table_name: csv.name.replace(/\.csv$/i, '').replace(/[^A-Za-z0-9]+/g, '_') || 'table' });
+    let out;
+    try {
+      out = await run(input, { signal, onWait: (s) => onWait(s === 'waking' ? 'kepler-waking' : 'kepler') });
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      warn('Kepler couldn\'t answer:', e.message);
+      return { answered: false, why: e.message };
+    }
+    if (!out || out.answer == null || out.answer === '') { warn('Kepler couldn\'t answer:', (out && out.why) || 'no answer'); return { answered: false, why: out && out.why }; }
+    log('Kepler answered', out.answer, 'with', out.program);
+    return { answered: true, message: { role: 'assistant', model: 'kepler-' + line, by: out.model || 'Kepler-' + lineName(line),
+      content: '**' + String(out.answer) + '**\n\nWorked out exactly, with this program:\n\n```\n' + out.program + '\n```' } };
   }
 
   function stop() { if (S.busy) S.busy.abort(); }
@@ -433,7 +512,7 @@
     savePrefs();
     drawOrbit();
     if (!current() || !current().history.length) drawEmpty();
-    $('input').placeholder = 'Ask ' + planet().name + (planet().focus ? ' (through ' + (S.models.find((m) => m.id === planet().model) || {}).name + ')' : '');
+    $('input').placeholder = 'Ask ' + planet().name + (planet().focus && planet().focus !== 'Kepler' ? ' (through ' + (S.models.find((m) => m.id === planet().model) || {}).name + ')' : '');
     keepWarm();
     drawUsage();
   }
@@ -487,7 +566,7 @@
         const live = S.busy && i > lastUser;
         if (!spoke) {
           const mm = S.models.find((x) => x.id === m.model);
-          box.append(h('div', { class: 'speaker', style: { '--hue': hueOf(m.model) } }, h('i'), h('b', { text: mm ? mm.name : m.model || 'Phaethon' })));
+          box.append(h('div', { class: 'speaker', style: { '--hue': hueOf(m.model) } }, h('i'), h('b', { text: m.by || (mm ? mm.name : m.model || 'Phaethon') })));
           spoke = true;
         }
         if (m.content) { trail = null; box.append(prose(m.content)); }

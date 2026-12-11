@@ -449,7 +449,7 @@ function wakeNote() {
 
 // ── talking ─────────────────────────────────────────────────────────────────────────────────────────────
 const TOOL_FAMILY = { look: 'kepler', calc: 'kepler', portfolio: 'kepler', plan_deliveries: 'orion', plan_jobs: 'orion',
-  home_decision: 'hermes', charge_plan: 'hermes', building_plan: 'hermes' };
+  home_decision: 'hermes', home_plan: 'hermes', charge_plan: 'hermes', building_plan: 'hermes' };
 
 function onTool(name, args, answer) {
   const fam = TOOL_FAMILY[name] || 'helios';
