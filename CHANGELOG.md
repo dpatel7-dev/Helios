@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.6.0
+- Each model's own computer, like Claude's: a private Linux machine in the cloud with a terminal, its files and a
+  web browser. Turn it on or off with **Computer** by Think first (on by default; it shows once the server has
+  computers). Ask it to sort some files, look something up or write and run a script.
+  - The workspace gets a second tab, **Computer**: the terminal (every command and what it printed), the files in
+    its home folder (what it wrote is marked), and the browser (each page it opened, with its address).
+  - Each chat has its own computer for each model; nobody else can reach it. A command gets at most a minute, a home
+    folder at most 200 MB, and a computer nobody uses for 30 days is deleted.
+  - Each computer step counts like a Kepler, Hermes or Orion step.
+- Steps on the computer show as "its computer" in a reply's steps.
+
 ## 1.5.0
 - Workspaces: each model's own place, next to the chat, showing what it did (the button by Details, or Ctrl/⌘ J).
   - Phaethon: a whiteboard. The question, what it worked through, which model it asked for what and what came back,

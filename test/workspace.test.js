@@ -83,3 +83,50 @@ test('what Phaethon thought becomes a few short notes', () => {
   assert.strictEqual(notes.length, 3);
   assert.ok(notes.every((n) => n.length <= 140));
 });
+
+// ── each model's own computer ────────────────────────────────────────────────────────────────────────────────
+const ctx2 = { window: {} };
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'workspace.js'), 'utf8'), ctx2);
+const W2 = ctx2.window.Work;
+const tree = (tag, attrs, ...kids) => ({ tag, attrs: attrs || {}, kids: kids.flat().filter((k) => k != null) });
+W2.setup({ h: tree, hueOf: () => 'x', owner: (t) => ({ who: 'Phaethon', what: t, hue: 'x' }) });
+const words = (n) => (n == null ? '' : typeof n === 'string' ? n : [n.attrs.text || '', ...n.kids.map(words)].join(' '));
+
+test('the computer\'s answers are read: a command\'s exit code, and a page\'s title, address and words', () => {
+  const T2 = W2._test;
+  assert.deepStrictEqual(plain(T2.exitOf('exit code 1 (0.2 s)\nno such file')), { code: 1, secs: '0.2', out: 'no such file' });
+  const pg = plain(T2.pageOf('Page: Pinecone Shop\nAddress: https://shop.test\n\nUmbrellas [1]\nMugs [2]'));
+  assert.deepStrictEqual(pg, { title: 'Pinecone Shop', url: 'https://shop.test', body: 'Umbrellas [1]\nMugs [2]' });
+  assert.deepStrictEqual(plain(T2.pageOf('error: couldn\'t find nope.test')), { error: 'couldn\'t find nope.test' });
+});
+
+test('the computer view shows its terminal, its files and its browser, and starts on the latest kind of step', () => {
+  const history = [
+    { role: 'user', content: 'Sort my photos, then find the shop' },
+    { role: 'assistant', content: '', tool_calls: [call('a', 'run', { command: 'mkdir Photos && mv *.jpg Photos/' }), call('b', 'write_file', { path: 'notes.txt', content: 'x' })] },
+    { role: 'tool', tool_call_id: 'a', content: 'exit code 0 (0.0 s)\n' },
+    { role: 'tool', tool_call_id: 'b', content: 'wrote notes.txt' },
+    { role: 'assistant', content: '', tool_calls: [call('c', 'open_page', { url: 'shop.test' })] },
+    { role: 'tool', tool_call_id: 'c', content: 'Page: Pinecone Shop\nAddress: https://shop.test\n\nUmbrellas [1]' },
+    { role: 'assistant', content: '', tool_calls: [call('d', 'done', { summary: 'sorted 3 photos' })] },
+    { role: 'tool', tool_call_id: 'd', content: 'Noted.' },
+  ];
+  const screen = { files: [{ path: 'Photos/', size: null }, { path: 'Photos/a.jpg', size: 2048 }, { path: 'notes.txt', size: 1 }] };
+  const state = {};
+  const draw = () => words(W2.view('computer', { chat: { history }, state, redraw: () => {}, screen }));
+  let shown = draw();
+  assert.match(shown, /Page: Pinecone Shop|Pinecone Shop/);                    // (its last steps were in the browser)
+  assert.match(shown, /https:\/\/shop\.test/);
+  assert.match(shown, /finished: sorted 3 photos/);
+  state.tab = 'terminal';
+  shown = draw();
+  assert.match(shown, /~ \$/);
+  assert.match(shown, /mkdir Photos && mv \*\.jpg Photos\//);
+  assert.match(shown, /# done: sorted 3 photos/);
+  state.tab = 'files';
+  shown = draw();
+  assert.match(shown, /a\.jpg/);
+  assert.match(shown, /2\.0 KB/);
+  assert.match(words(W2.view('computer', { chat: { history: [{ role: 'user', content: 'hi' }] }, state: {}, redraw: () => {} })), /Its own computer/);
+  assert.ok(W2.COMPUTER.includes('open_page'));
+});

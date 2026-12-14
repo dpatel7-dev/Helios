@@ -71,6 +71,7 @@
         <div class="composer-row">
           <button class="pill" id="attach" title="Attach a .csv file"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 7.5l-5.4 5.4a1.9 1.9 0 01-2.7-2.7l6-6a3.2 3.2 0 014.5 4.5l-6.2 6.2"/></svg><span>File</span></button>
           <button class="pill" id="think" role="switch" aria-checked="false" title="Let the model think before answering (slower)"><span class="tick"></span><span>Think first</span></button>
+          <button class="pill" id="computer" role="switch" aria-checked="true" hidden title="Let the model use its own computer: a terminal, files and a web browser"><span class="tick"></span><span>Computer</span></button>
           <span class="grow"></span>
           <span class="status" id="status"></span>
           <button class="send" id="send" title="Send (Enter)" aria-label="Send"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5"/></svg></button>
@@ -82,6 +83,7 @@
 
   <aside class="work glass" id="work" hidden aria-label="Workspace">
     <div class="work-head"><i></i><div><h2 id="work-title">Workspace</h2><small id="work-who"></small></div><button class="icon-btn" id="close-work" aria-label="Close the workspace"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div>
+    <div class="work-tabs" id="work-tabs" role="tablist" hidden></div>
     <div class="work-body" id="work-body"></div>
   </aside>
 
