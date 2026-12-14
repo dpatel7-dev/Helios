@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.0
+- Workspaces: each model's own place, next to the chat, showing what it did (the button by Details, or Ctrl/⌘ J).
+  - Phaethon: a whiteboard. The question, what it worked through, which model it asked for what and what came back,
+    and what it said. Step through the turns of a chat.
+  - Kepler: a notebook, like Jupyter. Each sum is a cell: the program In, the answer Out.
+  - Hermes: its own app. Every decision, why it made it, and what happens next, in time order.
+  - Orion: a planning board. A column for each person or van with their day in order, what was left out, and the check.
+  - Phaethon Code: an editor. Every file it wrote, each version, and what changed between them (+ and −).
+  - Euclid: its OpenSCAD workspace (Euclid comes with Lambda).
+- Lines: Aether is here, and it's where Helios starts. Switch between Aether and Nyx in Details; you talk to one line's
+  models at a time.
+- Hermes's home_plan, charge_plan and building_plan are credited to Hermes (not Orion), though they say "plan".
+
 ## 1.4.2
 - Fixed: with "think" on, a model (most often Phaethon Code) could spend every word it was allowed thinking and come
   back with a blank reply. Thinking now gets room (6,144 words, 8,192 for an enterprise); if a model still runs out,

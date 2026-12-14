@@ -12,6 +12,7 @@
 <script src="space.js" defer></script>
 <script src="word.js" defer></script>
 <script src="md.js" defer></script>
+<script src="workspace.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -53,6 +54,7 @@
       <button class="icon-btn" id="toggle-rail" title="Chats" aria-label="Show or hide chats"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h12"/></svg></button>
       <h2 id="chat-title" class="chat-title">New chat</h2>
       <button class="kbd-hint" id="open-palette" title="Commands and models"><span id="kbd-k">Ctrl K</span></button>
+      <button class="icon-btn" id="toggle-work" title="Workspace" aria-label="Show or hide the workspace" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M11 4v12M11 8h6"/></svg></button>
       <button class="icon-btn" id="toggle-panel" title="Details" aria-label="Show or hide details"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M10 9v4.5M10 6.6v.1"/></svg></button>
     </header>
 
@@ -77,6 +79,11 @@
       </div>
     </footer>
   </main>
+
+  <aside class="work glass" id="work" hidden aria-label="Workspace">
+    <div class="work-head"><i></i><div><h2 id="work-title">Workspace</h2><small id="work-who"></small></div><button class="icon-btn" id="close-work" aria-label="Close the workspace"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div>
+    <div class="work-body" id="work-body"></div>
+  </aside>
 
   <aside class="panel glass" id="panel" hidden aria-label="Details">
     <div class="panel-head"><h2>Details</h2><button class="icon-btn" id="close-panel" aria-label="Close details"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div>
