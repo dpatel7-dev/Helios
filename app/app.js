@@ -79,6 +79,7 @@
   function owner(tool) {
     const t = String(tool || '');
     if (t.includes('__')) { const [srv, ...rest] = t.split('__'); return { who: srv, what: rest.join('__'), hue: 'var(--m-tool)', conn: true }; }
+    if ((S.computerNames || (window.Work && window.Work.COMPUTER) || []).includes(t)) return { who: 'its computer', what: t, hue: 'var(--ink-2)', computer: true };
     // (Hermes first: home_plan, charge_plan and building_plan are Hermes's, though they say "plan")
     if (/heat|home|batter|robot|sort|land|ev\b|ev_|charg|build|fly|pilot|hermes|control|fleet/.test(t)) return { who: 'Hermes', what: t, hue: 'var(--m-hermes)' };
     if (/plan|route|deliver|crew|schedul|replan/.test(t)) return { who: 'Orion', what: t, hue: 'var(--m-orion)' };
@@ -298,6 +299,41 @@
     }
   }
 
+  // ── each model's own computer (on the server: computer/host.py), one step a request ───────────────────────────
+  function computerId(chat, model) {
+    chat.computers = chat.computers || {};
+    if (!chat.computers[model.id]) {
+      const b = crypto.getRandomValues(new Uint8Array(16));
+      chat.computers[model.id] = 'c' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+    }
+    return chat.computers[model.id];
+  }
+
+  async function computerTool(chat, model, name, args, line, signal, onWait) {
+    const id = computerId(chat, model);
+    try {
+      const out = await run({ do: 'computer', line, computer: id, model: model.id, name, args }, { signal, onWait });
+      chat.screens = chat.screens || {};
+      chat.screens[id] = { files: out.files || [], page: out.page || null, done: out.done || null };
+      drawWork();
+      return String(out.text);
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      return 'error: ' + e.message;
+    }
+  }
+
+  function noteComputer(kit) {
+    const ready = !!(kit && kit.computer);
+    if (ready !== S.computerReady) {
+      S.computerReady = ready;
+      S.computerNames = ready ? kit.computer.tools.map((t) => t.function.name) : null;
+      $('computer').hidden = !ready;
+    }
+  }
+
+  function setComputer(v) { S.useComputer = v; prefs.computer = v; savePrefs(); $('computer').setAttribute('aria-checked', String(v)); drawWork(); }
+
   async function connectorTool(call_, args, signal) {
     const name = call_.function.name;
     const info = S.conn.info[name];
@@ -359,15 +395,21 @@
         draw(true);
       }
       let kit = null;
-      if (runModel && !p.code) {
+      if (runModel && (!p.code || S.useComputer)) {            // (Phaethon Code: only for its own computer)
         try { kit = await kitFor(runModel, ctrl.signal, (s) => onWait(s === 'waking' ? 'waking' : 'kit')); } catch (e) { if (e.name === 'AbortError') throw e; kit = null; }
       }
+      noteComputer(kit);
       const conn = await connectors();
-      let tools = [...((kit && kit.tools) || []), ...((conn && conn.tools) || [])];
-      let system = kit ? kit.system : p.code ? SYSTEM_CODE : SYSTEM_PLAIN;
+      let tools = [...((kit && !p.code && kit.tools) || []), ...((conn && conn.tools) || [])];
+      let system = kit && !p.code ? kit.system : p.code ? SYSTEM_CODE : SYSTEM_PLAIN;
       if (p.focus && kit) {
         tools = tools.filter((t) => owner(t.function.name).who === p.focus || owner(t.function.name).conn);
         system += '\n\nThe person chose ' + p.focus + ' for this: use ' + p.focus + '\'s tools to answer.';
+      }
+      const comp = S.useComputer && kit && kit.computer ? kit.computer : null;   // (its own computer: a terminal, files, a browser)
+      if (comp) {
+        tools = tools.filter((t) => !comp.tools.some((c) => c.function.name === t.function.name)).concat(comp.tools);
+        system += '\n\n' + comp.system;
       }
       const rounds = S.profile === 'enterprise' ? 24 : 8;
       let done = false;
@@ -397,7 +439,11 @@
           S.running = c.id;
           S.waiting = null;
           draw(true);
-          const answer = bad ? 'error: the arguments weren\'t valid JSON; try again' : await useTool(chat, c, args, (runModel && runModel.line) || 'nyx', ctrl.signal, (s) => onWait(s === 'waking' ? 'waking' : 'kit'));
+          const line = (runModel && runModel.line) || 'nyx';
+          const onToolWait = (s) => onWait(s === 'waking' ? 'waking' : 'kit');
+          const answer = bad ? 'error: the arguments weren\'t valid JSON; try again'
+            : comp && comp.tools.some((t) => t.function.name === c.function.name) ? await computerTool(chat, model, c.function.name, args, line, ctrl.signal, onToolWait)
+              : await useTool(chat, c, args, line, ctrl.signal, onToolWait);
           chat.history.push({ role: 'tool', tool_call_id: c.id, name: c.function.name, content: answer });
           S.running = null;
           draw(true);
@@ -907,7 +953,7 @@
       $('usage-fill').style.width = Math.min(100, (100 * me.today) / Math.max(1, me.per_day)).toFixed(1) + '%';
       $('usage-text').textContent = remaining();
       const p = planet(), c = p ? costWords(p.model) : '', run = runFor();
-      const tools = run && p && !p.code && costOf(run.id) ? ' (and ' + costOf(run.id) + ' for each Kepler, Hermes or Orion step)' : '';
+      const tools = run && p && !p.code && costOf(run.id) ? ' (and ' + costOf(run.id) + ' for each step by Kepler, Hermes, Orion or its computer)' : '';
       $('usage-cost').textContent = c ? (S.models.find((m) => m.id === p.model) || p).name + ' uses ' + c + tools + '.' : '';
     }
     if (!S.busy) $('status').textContent = remaining();
@@ -1009,17 +1055,31 @@
     savePrefs();
     if (show) drawWork();
   }
+  function usedComputer(chat) {
+    const names = new Set(S.computerNames || window.Work.COMPUTER);
+    return !!chat && chat.history.some((m) => m.role === 'assistant' && (m.tool_calls || []).some((c) => names.has(c.function.name)) && chat.computers);
+  }
+
   function drawWork() {
     if (!window.Work || $('work').hidden) return;
-    const kind = workKind();
+    const own = workKind();
     const chat = current();
     const p = planet();
+    const offer = (S.computerReady && S.useComputer) || usedComputer(chat);
+    if (!offer) S.workTab = 'own';
+    const kind = S.workTab === 'computer' ? 'computer' : own;
     $('work-title').textContent = window.Work.title(kind);
     $('work-who').textContent = p ? p.name : '';
     $('work').style.setProperty('--hue', p ? p.hue : 'var(--sol)');
+    $('work-tabs').hidden = !offer;
+    $('work-tabs').replaceChildren(...(offer ? [['own', window.Work.title(own)], ['computer', 'Computer']].map(([k, t]) => h('button', {
+      role: 'tab', 'aria-selected': String(kind === (k === 'own' ? own : 'computer')), text: t,
+      onclick: () => { S.workTab = k; drawWork(); } })) : []));
     const key = (chat ? chat.id : '-') + '|' + kind;
     if (S.wsKey !== key) { S.wsKey = key; S.ws = {}; }
-    $('work-body').replaceChildren(window.Work.view(kind, { chat, state: S.ws, redraw: drawWork, attached: chat ? attachedFor(chat) : [] }));
+    const id = chat && p && chat.computers ? chat.computers[p.model] : null;
+    $('work-body').replaceChildren(window.Work.view(kind, { chat, state: S.ws, redraw: drawWork, attached: chat ? attachedFor(chat) : [],
+      screen: id && chat.screens ? chat.screens[id] : null, names: S.computerNames }));
   }
 
   function sec(title, ...kids) { return h('section', { class: 'sec' }, h('h3', { text: title }), ...kids); }
@@ -1217,6 +1277,7 @@
     const acts = [
       ['New chat', [MOD, 'Shift', 'O'], newChat],
       [(S.think ? 'Stop thinking first' : 'Think first'), null, () => setThink(!S.think)],
+      ...(S.computerReady ? [[(S.useComputer ? 'Stop using its computer' : 'Let it use its own computer'), null, () => setComputer(!S.useComputer)]] : []),
       [S.profile === 'personal' ? 'Switch to Enterprise' : 'Switch to Personal', null, () => switchProfile(S.profile === 'personal' ? 'enterprise' : 'personal')],
       ['Show or hide chats', [MOD, 'B'], toggleRail],
       ['Show or hide details', [MOD, 'I'], () => openPanel()],
@@ -1380,6 +1441,8 @@
     $('kbd-k').textContent = MOD + ' K';
     S.think = !!prefs.think;
     $('think').setAttribute('aria-checked', String(S.think));
+    S.useComputer = prefs.computer !== false;
+    $('computer').setAttribute('aria-checked', String(S.useComputer));
     if (prefs.rail === false && !overlay()) $('app').classList.add('no-rail');
     S.profile = prefs.profile === 'enterprise' && (HOST !== 'web' || entKey()) ? 'enterprise' : 'personal';   // (no key here any more: Personal)
     let got = await loadProfile();
@@ -1416,6 +1479,7 @@
     $('open-palette').addEventListener('click', openPalette);
     $('send').addEventListener('click', send);
     $('think').addEventListener('click', () => setThink(!S.think));
+    $('computer').addEventListener('click', () => setComputer(!S.useComputer));
     $('attach').addEventListener('click', () => $('file').click());
     $('file').addEventListener('change', (e) => { attach([...e.target.files]); e.target.value = ''; });
     for (const b of document.querySelectorAll('.profile button')) b.addEventListener('click', () => switchProfile(b.dataset.profile));

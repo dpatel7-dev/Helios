@@ -5,7 +5,9 @@
      Orion          a planning board: a column for each person or van, the plan in time order, what was left out
      Phaethon Code  an editor, like VS Code: every file it wrote, its versions, and what changed between them
      Euclid         its OpenSCAD workspace: every version of the model, its measurements and its checks
-   Everything here is drawn from the chat itself (what was asked, said and called): nothing extra is sent anywhere. */
+   and each model's own computer (when the server keeps computers): its terminal, its files and its web browser.
+   Everything here is drawn from the chat itself (what was asked, said and called), and the computer's last look
+   at its files and page: nothing extra is sent anywhere. */
 (function () {
   let H = null;                       // (Helios's own little element maker, owner() and hueOf(): given by app.js)
 
@@ -16,7 +18,9 @@
     board: { title: 'Planning board', empty: 'Orion\'s board: ask it to plan a day of jobs or a delivery round, and each person or van gets a column with its day in order.' },
     editor: { title: 'Editor', empty: 'Phaethon Code\'s editor: every file it writes shows up here, with each version and what changed.' },
     openscad: { title: 'OpenSCAD', empty: 'Euclid works in OpenSCAD: every version of the model, what it measures, and whether it passes its check. Euclid comes with Lambda.' },
+    computer: { title: 'Computer', empty: 'Its own computer: a private Linux machine with a terminal, files and a web browser. Ask it to do something there (sort some files, look something up, write and run a script) and you\'ll see each step here.' },
   };
+  const COMPUTER = ['run', 'list_files', 'read_file', 'search', 'write_file', 'edit_file', 'open_page', 'click', 'fill_form', 'back', 'done'];
 
   function el(tag, attrs, ...kids) { return H.h(tag, attrs, ...kids); }
 
@@ -266,6 +270,72 @@
     }));
   }
 
+  // ── each model's own computer: its terminal, its files and its browser ────────────────────────────────────
+  const AREA = { run: 'terminal', list_files: 'files', read_file: 'files', search: 'files', write_file: 'files', edit_file: 'files',
+    open_page: 'browser', click: 'browser', fill_form: 'browser', back: 'browser' };
+
+  function exitOf(result) {
+    const m = /^exit code (-?\d+) \(([\d.]+) s\)\n?/.exec(result || '');
+    return m ? { code: +m[1], secs: m[2], out: result.slice(m[0].length) } : { code: null, out: result || '' };
+  }
+
+  function pageOf(result) {
+    const r = String(result || '');
+    if (/^error:/.test(r)) return { error: r.replace(/^error:\s*/, '') };
+    const title = (/^Page: (.*)$/m.exec(r) || [])[1] || '';
+    const url = (/^Address: (.*)$/m.exec(r) || [])[1] || '';
+    const body = r.split('\n').slice(r.indexOf('\nStatus:') >= 0 ? 4 : 3).join('\n').trim();
+    return { title, url, body };
+  }
+
+  function computerView(chat, state, redraw, screen, names) {
+    const set = new Set(names && names.length ? names : COMPUTER);
+    const steps = turns(chat.history).flatMap((t) => callsIn(t.said)).filter((x) => set.has(x.c.function.name));
+    if (!steps.length) return null;
+    const last = steps.filter((x) => AREA[x.c.function.name]).pop();          // (the latest kind of step it took, not done)
+    const tab = state.tab || (last && AREA[last.c.function.name]) || 'terminal';
+    const count = (a) => steps.filter((x) => AREA[x.c.function.name] === a).length;
+    const tabs = el('div', { class: 'pc-tabs', role: 'tablist' }, ...['terminal', 'files', 'browser'].map((a) => el('button', {
+      role: 'tab', 'aria-selected': String(tab === a), class: tab === a ? 'on' : '', onclick: () => { state.tab = a; redraw(); },
+      text: { terminal: 'Terminal', files: 'Files', browser: 'Browser' }[a] + (count(a) ? ' ' + count(a) : '') })));
+    let body;
+    if (tab === 'terminal') {
+      const runs = steps.filter((x) => x.c.function.name === 'run' || x.c.function.name === 'done');
+      body = el('div', { class: 'pc-term' }, ...(runs.length ? runs.map((x) => {
+        if (x.c.function.name === 'done') return el('p', { class: 'pc-done', text: '# done: ' + clip(x.args.summary, 300) });
+        const r = exitOf(x.result);
+        return el('div', { class: 'pc-cmd' },
+          el('p', { class: 'pc-line' }, el('span', { class: 'pc-prompt', text: '~ $' }), el('span', { text: ' ' + (x.args.command || '') })),
+          x.result === undefined ? el('p', { class: 'pc-wait', text: 'running…' })
+            : el('pre', { text: clip(r.out, 3000) || ' ' }),
+          r.code !== null && r.code !== 0 ? el('p', { class: 'pc-exit', text: 'exit ' + r.code + (r.code === 124 ? ' (out of time)' : '') }) : null);
+      }) : [el('p', { class: 'pc-wait', text: 'No commands yet.' })]));
+    } else if (tab === 'files') {
+      const touched = new Set(steps.filter((x) => /write_file|edit_file/.test(x.c.function.name)).map((x) => String(x.args.path || '').replace(/^\.?\//, '')));
+      const files = (screen && screen.files) || [];
+      body = files.length ? el('ul', { class: 'pc-files' }, ...files.map((f) => {
+        const depth = f.path.replace(/\/$/, '').split('/').length - 1;
+        const name = f.path.replace(/\/$/, '').split('/').pop() + (f.size === null ? '/' : '');
+        return el('li', { class: (f.size === null ? 'dir' : '') + (touched.has(f.path) ? ' new' : ''), style: { '--d': depth } },
+          el('span', { text: name }), el('small', { text: f.size === null ? '' : f.size < 1024 ? f.size + ' B' : (f.size / 1024).toFixed(1) + ' KB' }));
+      })) : el('p', { class: 'ws-empty', text: 'Its home folder is empty so far.' });
+    } else {
+      const visits = steps.filter((x) => AREA[x.c.function.name] === 'browser' && x.result !== undefined);
+      const at = Math.min(state.page === undefined ? visits.length - 1 : state.page, visits.length - 1);
+      const pg = visits.length ? pageOf(visits[at].result) : null;
+      body = !pg ? el('p', { class: 'ws-empty', text: 'It hasn\'t opened a page yet.' }) : el('div', { class: 'pc-web' },
+        visits.length > 1 ? el('div', { class: 'pc-visits' }, ...visits.map((v, k) => el('button', {
+          class: k === at ? 'on' : '', onclick: () => { state.page = k; redraw(); }, title: pageOf(v.result).url || v.c.function.name,
+          text: String(k + 1) }))) : null,
+        el('div', { class: 'pc-address', text: pg.error ? (visits[at].args.url || human(visits[at].c.function.name)) : pg.url }),
+        pg.error ? el('p', { class: 'pc-error', text: pg.error })
+          : el('article', { class: 'pc-page' }, el('h6', { text: pg.title || '(no title)' }), el('pre', { text: clip(pg.body, 4000) })));
+    }
+    const done = steps.filter((x) => x.c.function.name === 'done').pop();
+    return el('div', { class: 'pc' }, tabs, body,
+      el('p', { class: 'ws-fine', text: steps.length + (steps.length === 1 ? ' step' : ' steps') + ' on its computer' + (done ? ' · finished: ' + clip(done.args.summary, 140) : '') }));
+  }
+
   /** The workspace for a model kind, drawn from the chat. ctx: {chat, state, redraw, attached}. */
   function view(kind, ctx) {
     const k = KIND[kind] ? kind : 'whiteboard';
@@ -275,7 +345,8 @@
           : k === 'app' ? hermesApp(ctx.chat)
             : k === 'board' ? orionBoard(ctx.chat)
               : k === 'editor' ? editor(ctx.chat, ctx.state, ctx.redraw, ctx.attached)
-                : openscad(ctx.chat);
+                : k === 'computer' ? computerView(ctx.chat, ctx.state, ctx.redraw, ctx.screen, ctx.names)
+                  : openscad(ctx.chat);
     return el('div', { class: 'ws ws-' + k }, body || el('p', { class: 'ws-empty', text: KIND[k].empty }));
   }
 
@@ -283,6 +354,7 @@
     setup(helpers) { H = helpers; },
     title: (kind) => (KIND[kind] || KIND.whiteboard).title,
     view,
-    _test: { turns, callsIn, readPlan, readDecision, filesIn, diff, thoughtsOf },
+    COMPUTER,
+    _test: { turns, callsIn, readPlan, readDecision, filesIn, diff, thoughtsOf, exitOf, pageOf },
   };
 }());
