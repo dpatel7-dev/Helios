@@ -79,9 +79,10 @@
   function owner(tool) {
     const t = String(tool || '');
     if (t.includes('__')) { const [srv, ...rest] = t.split('__'); return { who: srv, what: rest.join('__'), hue: 'var(--m-tool)', conn: true }; }
+    // (Hermes first: home_plan, charge_plan and building_plan are Hermes's, though they say "plan")
+    if (/heat|home|batter|robot|sort|land|ev\b|ev_|charg|build|fly|pilot|hermes|control|fleet/.test(t)) return { who: 'Hermes', what: t, hue: 'var(--m-hermes)' };
     if (/plan|route|deliver|crew|schedul|replan/.test(t)) return { who: 'Orion', what: t, hue: 'var(--m-orion)' };
     if (/calc|ask|look|trade|portfolio|market|price|sum|money/.test(t)) return { who: 'Kepler', what: t, hue: 'var(--m-kepler)' };
-    if (/heat|home|batter|robot|sort|land|ev\b|ev_|charg|build|fly|pilot|hermes|control|fleet/.test(t)) return { who: 'Hermes', what: t, hue: 'var(--m-hermes)' };
     if (/sim/.test(t)) return { who: 'Helios', what: t, hue: 'var(--sol)' };
     return { who: 'Hyperion', what: t, hue: 'var(--m-hyperion)' };
   }
@@ -336,7 +337,7 @@
     S.busy = ctrl;
     setBusy(true);
     const model = S.models.find((m) => m.id === p.model) || { id: p.model, name: p.name };
-    const runModel = S.models.find((m) => m.kind === 'run');
+    const runModel = runFor();
     const onWait = (state) => {
       const waking = state === 'waking' || state === 'kepler-waking';
       const who = state === 'kit' ? 'Kepler, Hermes and Orion' : /^kepler/.test(state) ? 'Kepler' : model.name;
@@ -514,9 +515,10 @@
   // ── models: the orbit ──────────────────────────────────────────────────────────────────────────────────────
   function planets() {
     const out = [];
-    const runModel = S.models.find((m) => m.kind === 'run');
+    const runModel = runFor();
     const line = runModel ? lineName(runModel.line) : '';
-    const chats = S.models.filter((m) => m.kind === 'chat');
+    const cl = curLine();
+    const chats = S.models.filter((m) => m.kind === 'chat' && (!m.line || !cl || m.line === cl));
     for (const m of chats.filter((x) => !/code/.test(x.id))) {
       out.push({ key: m.id, model: m.id, name: m.name, hue: hueOf(m.id), about: m.about || 'Talks, and uses the other models as tools.' });
       if (runModel) for (const f of Object.keys(FOCUS)) out.push({ key: m.id + '@' + f.toLowerCase(), model: m.id, focus: f, name: f + (line ? '-' + line : ''), hue: FOCUS[f].hue, about: FOCUS[f].about });
@@ -525,6 +527,29 @@
     return out;
   }
   const planet = () => planets().find((p) => p.key === S.planet) || planets()[0] || null;
+
+  // ── lines: Aether, Nyx… (the website lists the newest first). You talk to one line's models at a time ─────────
+  function linesHere() {
+    const out = [];
+    for (const m of S.models) if (m.line && m.kind === 'chat' && !out.includes(m.line)) out.push(m.line);
+    return out;
+  }
+  function curLine() {
+    const ls = linesHere();
+    return ls.includes(S.line) ? S.line : ls[0] || null;
+  }
+  function runFor() {
+    const line = curLine();
+    return S.models.find((m) => m.kind === 'run' && m.line === line) || S.models.find((m) => m.kind === 'run') || null;
+  }
+  function chooseLine(line) {
+    S.line = line;
+    prefs['line.' + S.profile] = line;
+    savePrefs();
+    if (!planets().some((p) => p.key === S.planet)) S.planet = (planets()[0] || {}).key || null;
+    drawAll();
+    choose(S.planet);
+  }
 
   function choose(key) {
     if (!planets().some((p) => p.key === key)) return;
@@ -536,6 +561,7 @@
     $('input').placeholder = 'Ask ' + planet().name + (planet().focus && planet().focus !== 'Kepler' ? ' (through ' + (S.models.find((m) => m.id === planet().model) || {}).name + ')' : '');
     keepWarm();
     drawUsage();
+    drawWork();
   }
 
   /** The planet in the sky that wears the ring: the model you're talking to. */
@@ -612,6 +638,7 @@
     if (S.waiting) box.append(waitRow());
     if (keep) requestAnimationFrame(toBottom);
     drawRail();
+    drawWork();
   }
 
   /** What the model thought before it answered: folded away, open it to see. */
@@ -879,7 +906,7 @@
       u.hidden = false;
       $('usage-fill').style.width = Math.min(100, (100 * me.today) / Math.max(1, me.per_day)).toFixed(1) + '%';
       $('usage-text').textContent = remaining();
-      const p = planet(), c = p ? costWords(p.model) : '', run = S.models.find((m) => m.kind === 'run');
+      const p = planet(), c = p ? costWords(p.model) : '', run = runFor();
       const tools = run && p && !p.code && costOf(run.id) ? ' (and ' + costOf(run.id) + ' for each Kepler, Hermes or Orion step)' : '';
       $('usage-cost').textContent = c ? (S.models.find((m) => m.id === p.model) || p).name + ' uses ' + c + tools + '.' : '';
     }
@@ -914,6 +941,7 @@
       models = r.data.models || [];
     }
     S.models = models;
+    S.line = prefs['line.' + S.profile] || null;
     S.planet = prefs['planet.' + S.profile] || null;
     await loadChats();
     if (models.length) keepWarm(true);
@@ -926,7 +954,7 @@
   function keepWarm(now) {
     const p = planet();
     if (!p) return;
-    const run = S.models.find((m) => m.kind === 'run');
+    const run = runFor();
     for (const id of [p.model].concat(run && !p.code ? [run.id] : [])) {
       if (!now && Date.now() - (warmAt[id] || 0) < 60000) continue;
       warmAt[id] = Date.now();
@@ -957,9 +985,41 @@
 
   function openPanel(v) {
     const show = v === undefined ? $('panel').hidden : v;
+    if (show) openWork(false);
     $('panel').hidden = !show;
     $('app').classList.toggle('with-panel', show);
     if (show) drawPanel();
+  }
+
+  // ── the workspace: what the model did, the way its kind of work looks (workspace.js) ──────────────────────────
+  function workKind(p) {
+    p = p || planet();
+    if (!p) return 'whiteboard';
+    if (p.euclid) return 'openscad';
+    if (p.code) return 'editor';
+    return { Kepler: 'notebook', Hermes: 'app', Orion: 'board' }[p.focus] || 'whiteboard';
+  }
+  function openWork(v) {
+    const show = v === undefined ? $('work').hidden : v;
+    if (show && !$('panel').hidden) { $('panel').hidden = true; $('app').classList.remove('with-panel'); }
+    $('work').hidden = !show;
+    $('app').classList.toggle('with-work', show);
+    $('toggle-work').setAttribute('aria-pressed', String(show));
+    prefs.work = show;
+    savePrefs();
+    if (show) drawWork();
+  }
+  function drawWork() {
+    if (!window.Work || $('work').hidden) return;
+    const kind = workKind();
+    const chat = current();
+    const p = planet();
+    $('work-title').textContent = window.Work.title(kind);
+    $('work-who').textContent = p ? p.name : '';
+    $('work').style.setProperty('--hue', p ? p.hue : 'var(--sol)');
+    const key = (chat ? chat.id : '-') + '|' + kind;
+    if (S.wsKey !== key) { S.wsKey = key; S.ws = {}; }
+    $('work-body').replaceChildren(window.Work.view(kind, { chat, state: S.ws, redraw: drawWork, attached: chat ? attachedFor(chat) : [] }));
   }
 
   function sec(title, ...kids) { return h('section', { class: 'sec' }, h('h3', { text: title }), ...kids); }
@@ -968,12 +1028,18 @@
     const body = $('panel-body');
     body.replaceChildren();
     const me = S.me || {};
-    const rows = S.models.map((m) => {
+    const rows = S.models.filter((m) => !m.line || !curLine() || m.line === curLine()).map((m) => {
       const st = S.states[m.id];
       return h('div', { class: 'row', style: { '--hue': hueOf(m.id) } }, h('i'), h('span', { class: 'grow', text: m.name }, costOf(m.id) != null ? h('small', { class: 'cost', text: costWords(m.id) }) : null),
         h('small', { class: st === 'awake' ? 'state-awake' : st === 'waking' || st === 'woken' ? 'state-waking' : '', text: st === 'awake' ? 'awake' : st === 'waking' || st === 'woken' ? 'waking up' : st ? st : '' }),
         h('button', { class: 'mini', text: 'Wake', title: 'Start it now, so it\'s ready when you ask', onclick: () => wakeAll(m.id) }));
     });
+    const ls = linesHere();
+    if (ls.length > 1) {
+      body.append(sec('Line', h('div', { class: 'profile lines', role: 'radiogroup', 'aria-label': 'Line' }, ls.map((l) => h('button', {
+        role: 'radio', 'aria-checked': String(l === curLine()), text: lineName(l), onclick: () => chooseLine(l) }))),
+      h('p', { text: 'You talk to one line\'s models at a time. ' + lineName(ls[0]) + ' is the newest.' })));
+    }
     body.append(sec('Models', rows.length ? rows : h('p', { text: setupNote() }),
       rows.length ? h('p', { text: 'They only run while they\'re answering. After a quiet spell the first answer takes a minute or two; Helios wakes the one you pick as you open it and while you type.' }) : null,
       rows.length && S.profile === 'personal' && me.unit === 'credits' ? h('p', { text: 'Free use is ' + me.per_day + ' credits a day. A bigger model uses more of them for each request. They come back at midnight UTC.' }) : null));
@@ -1117,6 +1183,7 @@
       k(MOD, 'Shift', 'O'), 'New chat',
       k(MOD, 'B'), 'Show or hide your chats',
       k(MOD, 'I'), 'Show or hide details',
+      k(MOD, 'J'), 'Show or hide the workspace',
       k('Enter'), 'Send (Shift Enter for a new line)',
       k('↑'), 'Edit your last message (in an empty box)',
       k('Esc'), 'Stop, or close what\'s open',
@@ -1153,6 +1220,7 @@
       [S.profile === 'personal' ? 'Switch to Enterprise' : 'Switch to Personal', null, () => switchProfile(S.profile === 'personal' ? 'enterprise' : 'personal')],
       ['Show or hide chats', [MOD, 'B'], toggleRail],
       ['Show or hide details', [MOD, 'I'], () => openPanel()],
+      ['Show or hide the workspace', [MOD, 'J'], () => openWork()],
       ['Attach a .csv file', null, () => $('file').click()],
       ['Wake the models', null, () => wakeAll()],
       ['Use an enterprise key', null, enterpriseSheet],
@@ -1284,6 +1352,7 @@
     if (mod && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); newChat(); return; }
     if (mod && !e.shiftKey && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleRail(); return; }
     if (mod && !e.shiftKey && e.key.toLowerCase() === 'i') { e.preventDefault(); openPanel(); return; }
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'j') { e.preventDefault(); openWork(); return; }
     if (mod && (e.key === '/' || e.code === 'Slash')) { e.preventDefault(); shortcutsSheet(); return; }
     if (mod && e.key === '.') {
       e.preventDefault();
@@ -1301,6 +1370,7 @@
       if (S.busy) { e.preventDefault(); stop(); return; }
       if ($('app').classList.contains('rail-open')) { $('app').classList.remove('rail-open'); return; }
       if (!$('panel').hidden && overlay()) { openPanel(false); return; }
+      if (!$('work').hidden && overlay()) { openWork(false); return; }
     }
     if (e.key === '/' && !typing) { e.preventDefault(); $('input').focus(); }
   }
@@ -1319,6 +1389,8 @@
     $('gate').hidden = true;
     $('app').hidden = false;
     if (location.search) history.replaceState(null, '', location.pathname + location.hash);    // (?signin=... from before)
+    if (window.Work) window.Work.setup({ h, owner, hueOf });
+    if (prefs.work && !overlay()) openWork(true);
     drawAll();
     $('input').focus();
     keyLanding();
@@ -1338,6 +1410,8 @@
     $('new-chat').addEventListener('click', newChat);
     $('toggle-rail').addEventListener('click', toggleRail);
     $('toggle-panel').addEventListener('click', () => openPanel());
+    $('toggle-work').addEventListener('click', () => openWork());
+    $('close-work').addEventListener('click', () => openWork(false));
     $('close-panel').addEventListener('click', () => openPanel(false));
     $('open-palette').addEventListener('click', openPalette);
     $('send').addEventListener('click', send);

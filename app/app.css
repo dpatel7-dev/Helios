@@ -384,6 +384,105 @@ kbd { font: 600 12px/1 var(--sans); padding: 4px 6px; border-radius: 6px; color:
 .sheet .cmdline .mini:hover { background: rgba(255, 255, 255, 0.1); }
 .sheet .err { color: var(--bad); font-size: 13px; min-height: 1.2em; margin: 8px 0 0; }
 
+/* the workspace: what the model did, drawn the way its kind of work looks (workspace.js) */
+:root { --work: min(540px, 42vw); }
+.app.with-work { grid-template-columns: var(--rail) minmax(0, 1fr) var(--work); }
+.app.no-rail.with-work { grid-template-columns: 0 minmax(0, 1fr) var(--work); }
+.icon-btn[aria-pressed="true"] { color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line); }
+.work { grid-column: 3; min-width: 0; overflow: hidden; display: flex; flex-direction: column; border-radius: 22px 0 0 22px; margin: 10px 0; }
+.work-head { display: grid; grid-template-columns: 12px 1fr auto; align-items: center; gap: 10px; padding: 14px 12px 8px 18px; }
+.work-head > i { width: 10px; height: 10px; background: var(--hue); }
+.work-head h2 { margin: 0; font: 600 19px/1.05 var(--pixel); }
+.work-head small { color: var(--ink-3); font-size: 12.5px; }
+.work-body { overflow: auto; padding: 4px 16px 22px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; flex: 1; }
+.ws-empty { color: var(--ink-2); font-size: 13.5px; line-height: 1.55; margin: 6px 2px; max-width: 44ch; }
+.ws-fine { color: var(--ink-3); font-size: 12px; margin: 8px 2px 0; }
+.ws h6 { margin: 0 0 6px; font: 600 12.5px/1.2 var(--pixel); color: var(--ink-2); letter-spacing: 0.01em; }
+.ws pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12.5px/1.5 var(--mono); }
+.ws-step { display: flex; align-items: center; gap: 8px; justify-content: flex-end; color: var(--ink-3); font-size: 12.5px; margin-bottom: 8px; }
+.ws-step .icon-btn { width: 26px; height: 26px; font-size: 17px; }
+.ws-step .icon-btn[disabled] { opacity: 0.35; cursor: default; }
+
+/* Phaethon's whiteboard: the board's dots, notes pinned at slight angles, a card for each model it asked */
+.wb { padding: 14px; border-radius: 16px; background-color: var(--card); box-shadow: inset 0 0 0 1px var(--line-2);
+  background-image: radial-gradient(var(--line) 1px, transparent 1.4px); background-size: 18px 18px; }
+.wb .note { padding: 10px 12px; font-size: 13px; line-height: 1.45; background: color-mix(in srgb, var(--m-phaethon) 12%, var(--card));
+  box-shadow: 0 1px 0 var(--line), 0 6px 14px -12px rgba(0, 0, 0, 0.5); margin-bottom: 8px; }
+.wb .note.tilt-0 { transform: rotate(-1.1deg); } .wb .note.tilt-1 { transform: rotate(0.7deg); } .wb .note.tilt-2 { transform: rotate(-0.3deg); }
+.wb .note.said { background: color-mix(in srgb, var(--sol) 16%, var(--card)); transform: rotate(0.4deg); }
+.wb .note.faint { background: transparent; box-shadow: inset 0 0 0 1.5px var(--line); color: var(--ink-3); }
+.wb-q { font: 600 16.5px/1.4 var(--pixel); background: var(--card) !important; box-shadow: inset 0 0 0 2px var(--ink) !important; margin-bottom: 14px !important; }
+.wb-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; align-items: start; }
+.wb-card { padding: 9px 10px; margin-bottom: 8px; background: var(--paper); box-shadow: inset 3px 0 0 var(--hue), inset 0 0 0 1px var(--line); font-size: 12.5px; }
+.wb-who { display: flex; align-items: baseline; gap: 6px; }
+.wb-who i { width: 7px; height: 7px; background: var(--hue); flex: none; align-self: center; }
+.wb-who span { color: var(--ink-3); }
+.wb-ask { color: var(--ink-2); margin: 4px 0; font-family: var(--mono); font-size: 11.5px; word-break: break-word; }
+.wb-got { white-space: pre-wrap; } .wb-got.bad { color: var(--bad); } .wb-wait { color: var(--ink-3); font-style: italic; }
+
+/* Kepler's notebook: In and Out, like Jupyter */
+.nb-cell { padding: 10px 0 12px; box-shadow: 0 1px 0 var(--line-2); }
+.nb-q { color: var(--ink-3); font-size: 12.5px; margin-bottom: 6px; }
+.nb-row { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 8px; align-items: start; margin-top: 4px; }
+.nb-tag { font: 12px/1.9 var(--mono); color: var(--m-kepler); text-align: right; }
+.nb-tag.out { color: var(--sol); }
+.nb-in { padding: 7px 10px; background: var(--soft); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-2); }
+.nb-out { padding: 7px 4px; } .nb-out.bad { color: var(--bad); }
+
+/* Hermes's app: a card for each decision, its why, and what happens next as a timeline */
+.ha { display: grid; gap: 12px; }
+.ha-card { padding: 12px 14px; border-radius: 14px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); }
+.ha-card header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.ha-card header b { font: 600 15px/1.2 var(--pixel); color: var(--m-hermes); }
+.ha-card header span { color: var(--ink-3); font-size: 12.5px; }
+.ha-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+.ha-chips .chip { font-size: 11.5px; padding: 2px 7px; }
+.ha-card section { margin-top: 8px; } .ha-card p { margin: 0 0 3px; font-size: 13px; }
+.ha-next { margin: 0; padding: 0 0 0 14px; list-style: none; box-shadow: inset 2px 0 0 color-mix(in srgb, var(--m-hermes) 40%, transparent); }
+.ha-next li { font-size: 12.5px; padding: 2px 0 2px 6px; font-family: var(--mono); }
+.ha-wait { color: var(--ink-3); font-style: italic; }
+
+/* Orion's planning board: a column for each person or van */
+.ob-cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(190px, 1fr); gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+.ob-col { padding: 10px; border-radius: 12px; background: color-mix(in srgb, var(--m-orion) 7%, var(--card)); box-shadow: inset 0 0 0 1px var(--line-2); }
+.ob-col.out { background: transparent; box-shadow: inset 0 0 0 1.5px var(--line); }
+.ob-col h6 { color: var(--ink); white-space: normal; }
+.ob-item { display: grid; gap: 1px; padding: 6px 9px; margin-top: 6px; background: var(--paper); font-size: 12.5px; line-height: 1.4;
+  box-shadow: inset 2px 0 0 var(--m-orion); }
+.ob-item time { font: 11.5px/1.6 var(--mono); color: var(--m-orion); white-space: nowrap; }
+.ob-foot { margin-top: 6px; font-size: 12px; color: var(--ink-3); }
+.ob-notes p { margin: 8px 2px 0; font-size: 12.5px; color: var(--ink-2); } .ob-notes p.ok { color: var(--ok); }
+.ob-raw { padding: 10px; background: var(--soft); border-radius: 10px; }
+
+/* Phaethon Code's editor: files, versions and what changed */
+.ed { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 10px; min-height: 100%; }
+.ed-tree { display: grid; align-content: start; gap: 2px; }
+.ed-file { display: grid; text-align: left; padding: 5px 8px; border-radius: 8px; font: 12.5px/1.35 var(--mono); color: var(--ink-2); word-break: break-all; }
+.ed-file small { font: 11px var(--sans); color: var(--ink-3); }
+.ed-file.on { background: var(--soft); color: var(--ink); box-shadow: inset 2px 0 0 var(--m-code); }
+.ed-main { min-width: 0; border-radius: 12px; overflow: hidden; background: var(--term); color: var(--term-ink); }
+.ed-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08); font-size: 12.5px; }
+.ed-bar b { font: 600 12.5px var(--mono); margin-right: auto; }
+.ed-bar .pill { color: var(--term-ink); background: transparent; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18); padding: 3px 9px; border-radius: 8px; font-size: 12px; }
+.ed-bar .pill.on { color: var(--term-ink); background: rgba(159, 216, 107, 0.14); box-shadow: inset 0 0 0 1.5px var(--m-code); }
+.ed-vers { display: flex; gap: 2px; } .ed-vers button { padding: 2px 7px; border-radius: 6px; font: 11.5px var(--mono); color: rgba(255, 255, 255, 0.6); }
+.ed-vers button.on { color: var(--term-ink); background: rgba(255, 255, 255, 0.12); }
+.ed-code { overflow-x: auto; padding: 8px 0; font: 12.5px/1.55 var(--mono); }
+.ed-line { display: grid; grid-template-columns: 38px max-content; white-space: pre; }
+.ed-num { color: rgba(255, 255, 255, 0.32); text-align: right; padding-right: 12px; user-select: none; }
+.ed-line.add { background: rgba(84, 190, 104, 0.18); } .ed-line.add .ed-num { color: #7fd88f; }
+.ed-line.del { background: rgba(232, 84, 108, 0.18); } .ed-line.del .ed-num { color: #ff94a6; }
+
+/* Euclid's OpenSCAD workspace */
+.os { display: grid; gap: 10px; }
+.os-step { padding: 10px 12px; border-radius: 12px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); }
+.os-step header { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; font-size: 12.5px; }
+.os-step header b { font: 600 13px var(--mono); color: #169c8f; } .os-step header span { color: var(--ink-3); }
+.os-step.write pre { padding: 8px 10px; background: var(--term); color: var(--term-ink); border-radius: 8px; }
+.os-step.pass { box-shadow: inset 3px 0 0 var(--ok), inset 0 0 0 1px var(--line); } .os-step.fail { box-shadow: inset 3px 0 0 var(--bad), inset 0 0 0 1px var(--line); }
+
+.lines { margin-bottom: 8px; }
+
 /* smaller screens: the rail and the panel come over the stage */
 @media (max-width: 900px) {
   .app, .app.with-panel, .app.no-rail, .app.no-rail.with-panel { grid-template-columns: 0 minmax(0, 1fr) 0; }
@@ -391,6 +490,8 @@ kbd { font: 600 12px/1 var(--sans); padding: 4px 6px; border-radius: 6px; color:
     background: var(--card); box-shadow: 1px 0 0 var(--line), var(--shadow); }
   .app.rail-open .rail { transform: none; }
   .panel { position: fixed; z-index: 10; right: 0; top: 0; bottom: 0; width: min(360px, 92vw); margin: 0; border-radius: 0; }
+  .app.with-work, .app.no-rail.with-work { grid-template-columns: 0 minmax(0, 1fr) 0; }
+  .work { position: fixed; z-index: 10; right: 0; top: 0; bottom: 0; width: min(560px, 100vw); margin: 0; border-radius: 0; background: var(--card); }
   .dock { padding: 0 12px 12px; }
   .transcript { padding: 8px 16px 32px; }
   .starters { height: auto; display: grid; }
