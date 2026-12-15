@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.0
+- Sub-models: on a line that has them (Lambda), each model has three, shown as small moons under the model you're
+  talking to (Phaethon: Research, Writer, Tutor; Phaethon Code: Backend Dev, Debugger, Frontend Stylist; Kepler:
+  Trader, Quant, Books; and so on). A sub-model is the same model with its own instructions after the model's own,
+  the way it learned them. Pick the model's own name to go back to all of it.
+- **Web**: let a model search the web and read pages without its computer (it shows once the server has a search
+  key). Its computer can search too. Phaethon Research searches whenever it's picked.
+- Under an answer, **Read** lists the pages the model read to write it.
+- The computer's Browser tab shows each search: what it searched for and what it found.
+
 ## 1.6.0
 - Each model's own computer, like Claude's: a private Linux machine in the cloud with a terminal, its files and a
   web browser. Turn it on or off with **Computer** by Think first (on by default; it shows once the server has
