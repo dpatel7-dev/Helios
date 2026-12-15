@@ -299,6 +299,21 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .planet:hover { color: var(--ink); }
 .planet[aria-checked="true"] { color: var(--ink); background: var(--card); box-shadow: inset 0 0 0 1.5px var(--ink); }
 
+/* a model's sub-models (Lambda): small moons under the planet you're talking to */
+.moons { display: flex; justify-content: center; flex-wrap: wrap; gap: 2px 10px; width: min(760px, 100%); margin: 2px auto 6px; }
+.moon { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 8px; font-size: 12.5px; color: var(--ink-2);
+  transition: color 160ms, background 160ms; }
+.moon i { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--hue); transition: background 160ms; }
+.moon:hover { color: var(--ink); background: var(--soft); }
+.moon[aria-checked="true"] { color: var(--ink); font-weight: 600; }
+.moon[aria-checked="true"] i { background: var(--hue); }
+
+/* under an answer: the pages it read */
+.sources { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 10px 0 4px; font-size: 13px; }
+.sources-label { color: var(--ink-3); }
+.source { color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--ink-3); text-underline-offset: 3px; overflow-wrap: anywhere; }
+.source:hover { color: var(--ink); text-decoration-color: currentColor; }
+
 .composer { width: min(760px, 100%); margin: 0 auto; border-radius: 22px; padding: 10px 10px 8px 16px; background: var(--card); }
 .composer.drop { box-shadow: inset 0 0 0 2px var(--ink), var(--shadow); }
 .composer textarea { display: block; width: 100%; resize: none; border: 0; outline: none; background: transparent; padding: 6px 2px; font-size: 16px; line-height: 1.5; max-height: 40vh; min-height: 28px; }

@@ -67,3 +67,15 @@ test('the web app never draws a blank reply', () => {
   assert.match(app, /think: false/);
   assert.match(app, /function thoughtBlock/);
 });
+
+test('sub-models are the same model with their own instructions after its own, and the web is used through the server', () => {
+  const app = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'app', 'index.html'), 'utf8');
+  assert.match(html, /id="moons"/);
+  assert.match(html, /id="web" role="switch"/);
+  assert.match(app, /if \(subInfo\) system \+= '\\n\\n' \+ subInfo\.system/);         // (after the parent's, as it learned them)
+  assert.match(app, /do: 'web'/);
+  assert.match(app, /function sourcesRow/);
+  assert.match(app, /rel: 'noopener noreferrer'/);
+  assert.doesNotMatch(app, /aegis[^\n]*submodel|submodel[^\n]*aegis/i);
+});

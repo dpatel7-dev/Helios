@@ -131,6 +131,25 @@ adding an event) asks you first: **y**es, **n**o, or **a**lways for that tool. W
 answer is no. The connectors are kept in `~/.helios/mcp.json`, readable by you only. `helios mcp remove NAME` takes
 one away.
 
+## Linking a broker or your home (Lambda's Kepler Trader and Hermes Home)
+
+In the desktop app, Kepler Trader can trade through your Alpaca account and Hermes Home can work your Home Assistant.
+The keys stay in `~/.helios/links.json` on this computer (only you can read it), never on the website.
+
+```bash
+helios link alpaca                                   # API key ID and secret (from alpaca.markets): practice money
+helios link alpaca --per-order 500 --per-day 2000 --loss-stop 200     # its limits, in dollars
+helios link home_assistant http://homeassistant.local:8123            # a long-lived access token
+helios links                                         # what's linked (never the keys)
+helios unlink alpaca
+```
+
+- Kepler Trader starts with **practice money** (Alpaca paper trading). Real money needs a brokerage account in an
+  adult's name, and that account's owner turning it on (`helios link alpaca --live`, then typing `live`).
+- Every order asks you first, every time (there's no "always allow" for orders), and stays inside the limits: the
+  most for one order, the most a day, and a day's loss that stops it.
+- Hermes reads your home's devices straight away, and asks before it changes anything.
+
 ## Aegis
 
 If you were given an Aegis key:

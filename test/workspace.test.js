@@ -130,3 +130,21 @@ test('the computer view shows its terminal, its files and its browser, and start
   assert.match(words(W2.view('computer', { chat: { history: [{ role: 'user', content: 'hi' }] }, state: {}, redraw: () => {} })), /Its own computer/);
   assert.ok(W2.COMPUTER.includes('open_page'));
 });
+
+test('a web search on its computer shows in the browser tab: what it searched for and what it found', () => {
+  const T2 = W2._test;
+  const said = 'Search: harbor bridge\n\n1. Harbor Bridge\n   https://wiki.example/harbor\n   It opened in 1931.\n\n(Open one with open_page and its address.)';
+  const pg = plain(T2.pageOf(said, 'search_web', { query: 'harbor bridge' }));
+  assert.strictEqual(pg.url, 'Search: harbor bridge');
+  assert.match(pg.title, /harbor bridge/);
+  assert.match(pg.body, /^1\. Harbor Bridge/);
+  const history = [
+    { role: 'user', content: 'When did the Harbor Bridge open?' },
+    { role: 'assistant', content: '', tool_calls: [call('s', 'search_web', { query: 'harbor bridge' })] },
+    { role: 'tool', tool_call_id: 's', content: said },
+  ];
+  const shown = words(W2.view('computer', { chat: { history }, state: {}, redraw: () => {} }));
+  assert.match(shown, /Browser 1/);
+  assert.match(shown, /Search: harbor bridge/);
+  assert.match(shown, /It opened in 1931/);
+});

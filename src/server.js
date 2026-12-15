@@ -18,6 +18,7 @@ const crypto = require('crypto');
 const config = require('./config');
 const api = require('./api');
 const mcp = require('./mcp');
+const ownLinks = require('./links');            // (what you link yourself: Alpaca, Home Assistant)
 const { readCsv, FILE_ARGS } = require('./files');
 
 const APP = path.join(__dirname, '..', 'app');
@@ -182,7 +183,10 @@ function create({ root = process.cwd() } = {}) {
     const info = {};
     for (const [name, t] of Object.entries(c.byName)) info[name] = { readOnly: t.readOnly, allowed: allow.has(name) };
     const servers = Object.keys(c.servers).map((name) => ({ name, tools: Object.values(c.byName).filter((t) => t.server === name).length }));
-    return { tools: c.tools, info, servers, problems: c.problems };
+    const linked = ownLinks.tools();                       // (what you linked yourself: Alpaca, Home Assistant)
+    Object.assign(info, ownLinks.info());
+    for (const n of Object.keys(ownLinks.view())) servers.push({ name: n, tools: linked.filter((t) => t.function.name.startsWith(n + '__')).length, linked: true });
+    return { tools: c.tools.concat(linked), info, servers, problems: c.problems };
   }
 
   async function v1(req, res, rest, profile) {
@@ -288,6 +292,10 @@ function create({ root = process.cwd() } = {}) {
     if (rest === 'connectors' && req.method === 'GET') return send(res, 200, connView(await connectors()));
     if (rest === 'connectors/call' && req.method === 'POST') {
       const b = await body(req);
+      if (ownLinks.has(String(b.name || ''))) {             // (Alpaca, Home Assistant: an order or a change needs a yes, every time)
+        if (ownLinks.needsYes(b.name) && b.approved !== true) return send(res, 409, { error: 'That tool can change things: it needs your yes first.', needs: 'approval' });
+        return send(res, 200, { text: await ownLinks.call(b.name, b.args || {}, { approved: b.approved === true }) });
+      }
       const c = await connectors();
       const t = c.byName[b.name];
       if (!t) return send(res, 404, { error: 'No connector tool called ' + b.name + '.' });

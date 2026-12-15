@@ -334,6 +334,60 @@
 
   function setComputer(v) { S.useComputer = v; prefs.computer = v; savePrefs(); $('computer').setAttribute('aria-checked', String(v)); drawWork(); }
 
+  // ── the web, without a computer: searching and reading pages (on the server: {do: 'web'}, with its search key) ──
+  function noteWeb(kit) {
+    const ready = !!(kit && kit.web);
+    if (ready !== S.webReady) { S.webReady = ready; $('web').hidden = !ready; }
+  }
+  function setWeb(v) { S.useWeb = v; prefs.web = v; savePrefs(); $('web').setAttribute('aria-checked', String(v)); }
+
+  async function webTool(name, args, line, signal, onWait) {
+    try {
+      const out = await run({ do: 'web', line, name, args }, { signal, onWait });
+      return String(out.text);
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      return 'error: ' + e.message;
+    }
+  }
+
+  // ── sub-models (Lambda): each model's three, the same model with its own instructions ("moons" under it) ─────
+  const familyOf = (p) => !p ? null : p.code ? 'code' : p.focus ? p.focus.toLowerCase() : 'phaethon';
+  function subsFor(p) {
+    const fam = familyOf(p);
+    return Object.entries(S.subs || {}).filter(([, v]) => v.family === fam).map(([id, v]) => Object.assign({ id }, v));
+  }
+  const subKey = (p) => 'sub.' + S.profile + '.' + (curLine() || '') + '.' + (p ? p.key : '');
+  const subOf = (p) => subsFor(p).find((x) => x.id === prefs[subKey(p)]) || null;
+  function noteSubs(kit) {
+    const subs = (kit && kit.submodels) || null;
+    if (JSON.stringify(Object.keys(subs || {})) !== JSON.stringify(Object.keys(S.subs || {}))) { S.subs = subs; drawMoons(); }
+  }
+  function chooseSub(id) {
+    const p = planet();
+    if (!p) return;
+    if (id) prefs[subKey(p)] = id; else delete prefs[subKey(p)];
+    savePrefs();
+    drawMoons();
+  }
+  function drawMoons() {
+    const p = planet();
+    const subs = subsFor(p);
+    const box = $('moons');
+    box.hidden = !subs.length;
+    if (!subs.length) { box.replaceChildren(); return; }
+    const on = subOf(p);
+    const moon = (id, label, about) => h('button', { class: 'moon', role: 'radio', 'aria-checked': String((on ? on.id : null) === id), title: about,
+      style: { '--hue': p.hue }, onclick: () => chooseSub(id) }, h('i'), h('span', { text: label }));
+    box.replaceChildren(moon(null, p.name, 'The whole model, for anything'), ...subs.map((x) => moon(x.id, x.name, x.about + (x.connect ? ' (link it in Details)' : ''))));
+    $('input').placeholder = 'Ask ' + p.name + (on ? ' ' + on.name : '');
+  }
+  async function loadSubs() {                 // (a line with sub-models: fetch its kit now, so its moons show before you ask)
+    const runModel = runFor();
+    if (!runModel || !runModel.submodels) { noteSubs(null); return; }
+    try { noteSubs(await kitFor(runModel, undefined, () => {})); } catch { /* shown on the next question instead */ }
+  }
+
   async function connectorTool(call_, args, signal) {
     const name = call_.function.name;
     const info = S.conn.info[name];
@@ -344,7 +398,7 @@
       draw();
       if (said === 'no') return 'the person said no: not done';
       approved = true;
-      always = said === 'always';
+      always = said === 'always' && !info.noAlways;
       if (always) info.allowed = true;
     }
     const r = await call('POST', '/helios/local/connectors/call', { name, args, approved, always }, signal);
@@ -395,10 +449,12 @@
         draw(true);
       }
       let kit = null;
-      if (runModel && (!p.code || S.useComputer)) {            // (Phaethon Code: only for its own computer)
+      if (runModel && (!p.code || S.useComputer || subOf(p))) {   // (Phaethon Code: only for its own computer, or a sub-model)
         try { kit = await kitFor(runModel, ctrl.signal, (s) => onWait(s === 'waking' ? 'waking' : 'kit')); } catch (e) { if (e.name === 'AbortError') throw e; kit = null; }
       }
       noteComputer(kit);
+      noteWeb(kit);
+      noteSubs(kit);
       const conn = await connectors();
       let tools = [...((kit && !p.code && kit.tools) || []), ...((conn && conn.tools) || [])];
       let system = kit && !p.code ? kit.system : p.code ? SYSTEM_CODE : SYSTEM_PLAIN;
@@ -411,6 +467,14 @@
         tools = tools.filter((t) => !comp.tools.some((c) => c.function.name === t.function.name)).concat(comp.tools);
         system += '\n\n' + comp.system;
       }
+      const sub = subOf(p);
+      const subInfo = sub && kit && kit.submodels && kit.submodels[sub.id];
+      const webKit = !comp && kit && kit.web && (S.useWeb || (subInfo && (subInfo.tools || []).includes('search_web'))) ? kit.web : null;
+      if (webKit) {
+        tools = tools.filter((t) => !webKit.tools.some((w) => w.function.name === t.function.name)).concat(webKit.tools);
+        system += '\n\n' + webKit.system;
+      }
+      if (subInfo) system += '\n\n' + subInfo.system;   // (the sub-model's own instructions, after its parent's: as it learned them)
       const rounds = S.profile === 'enterprise' ? 24 : 8;
       let done = false;
       for (let round = 0; round < rounds && !done; round++) {
@@ -443,7 +507,8 @@
           const onToolWait = (s) => onWait(s === 'waking' ? 'waking' : 'kit');
           const answer = bad ? 'error: the arguments weren\'t valid JSON; try again'
             : comp && comp.tools.some((t) => t.function.name === c.function.name) ? await computerTool(chat, model, c.function.name, args, line, ctrl.signal, onToolWait)
-              : await useTool(chat, c, args, line, ctrl.signal, onToolWait);
+              : webKit && webKit.tools.some((t) => t.function.name === c.function.name) ? await webTool(c.function.name, args, line, ctrl.signal, onToolWait)
+                : await useTool(chat, c, args, line, ctrl.signal, onToolWait);
           chat.history.push({ role: 'tool', tool_call_id: c.id, name: c.function.name, content: answer });
           S.running = null;
           draw(true);
@@ -593,8 +658,10 @@
     prefs['line.' + S.profile] = line;
     savePrefs();
     if (!planets().some((p) => p.key === S.planet)) S.planet = (planets()[0] || {}).key || null;
+    S.subs = null;                             // (another line: its own sub-models, if it has any)
     drawAll();
     choose(S.planet);
+    loadSubs();
   }
 
   function choose(key) {
@@ -608,6 +675,7 @@
     keepWarm();
     drawUsage();
     drawWork();
+    drawMoons();
   }
 
   /** The planet in the sky that wears the ring: the model you're talking to. */
@@ -646,11 +714,11 @@
     $('empty').replaceChildren();
     const results = {};
     for (const m of chat.history) if (m.role === 'tool') results[m.tool_call_id] = m.content;
-    let trail = null, spoke = false, lastUser = -1;
+    let trail = null, spoke = false, lastUser = -1, read = [];
     chat.history.forEach((m, i) => { if (m.role === 'user') lastUser = i; });
     chat.history.forEach((m, i) => {
       if (m.role === 'user') {
-        trail = null; spoke = false;
+        trail = null; spoke = false; read = [];
         box.append(h('div', { class: 'msg user' }, h('div', { class: 'say', text: m.shown != null ? m.shown : m.content }),
           m.files && m.files.length ? h('div', { class: 'files' }, m.files.map((f) => h('span', { class: 'chip' }, svg(ICON.file), f))) : null));
         return;
@@ -668,8 +736,13 @@
           if (!trail) { trail = makeTrail(i, live); box.append(trail.el); }
           for (const c of m.tool_calls) trail.add(c, results[c.id], live);
           trail.finish(live);
+          for (const c of m.tool_calls) {
+            const u = c.function && c.function.name === 'open_page' ? pageOf(c.function.arguments) : null;
+            if (u && !read.includes(u) && !/^error/.test(String(results[c.id] || ''))) read.push(u);
+          }
         } else {
           trail = null;
+          if (read.length && m.content) box.append(sourcesRow(read));
           if (m.served && /quick/.test(m.served)) box.append(h('div', { class: 'note', text: 'Answered by ' + m.served + '.' }));
         }
         return;
@@ -685,6 +758,25 @@
     if (keep) requestAnimationFrame(toBottom);
     drawRail();
     drawWork();
+  }
+
+  /** The address an open_page call read (only http(s) ones are shown as links). */
+  function pageOf(args) {
+    let a = args;
+    try { if (typeof a === 'string') a = JSON.parse(a || '{}'); } catch { return null; }
+    let u = String((a && a.url) || '').trim();
+    if (!u) return null;
+    if (!/^[a-z]+:\/\//i.test(u)) u = 'https://' + u;
+    try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; }
+  }
+
+  /** Under an answer: the pages the model read to write it. */
+  function sourcesRow(urls) {
+    return h('div', { class: 'sources' }, h('span', { class: 'sources-label', text: 'Read' }),
+      urls.slice(0, 8).map((u) => {
+        const x = new URL(u);
+        return h('a', { class: 'source', href: u, target: '_blank', rel: 'noopener noreferrer', title: u, text: x.host.replace(/^www\./, '') + (x.pathname.length > 1 ? x.pathname.slice(0, 28) + (x.pathname.length > 28 ? '…' : '') : '') });
+      }));
   }
 
   /** What the model thought before it answered: folded away, open it to see. */
@@ -752,7 +844,8 @@
           const once = h('button', { class: 'btn btn-sol', text: 'Allow once', onclick: () => resolve('yes') });
           body.append(h('div', { class: 'ask-line', text: (S.models.find((m) => m.id === planet().model) || {}).name + ' wants to use ' + o.who + ': ' + o.what + '. It can change things, so it\'s asking you first.' }),
             h('h6', { text: 'What it would send' }), h('pre', { text: JSON.stringify(args, null, 2) }),
-            h('div', { class: 'ask-btns' }, once, h('button', { class: 'btn btn-ghost', text: 'Always allow ' + o.what, onclick: () => resolve('always') }),
+            h('div', { class: 'ask-btns' }, once, (S.conn && S.conn.info[c.function.name] || {}).noAlways ? null   // (an order: asked every time)
+              : h('button', { class: 'btn btn-ghost', text: 'Always allow ' + o.what, onclick: () => resolve('always') }),
               h('button', { class: 'btn btn-ghost', text: 'Don\'t allow', onclick: () => resolve('no') })));
           requestAnimationFrame(() => once.focus());
         } else {
@@ -1027,7 +1120,7 @@
     drawAll();
   }
 
-  function drawAll() { drawUsage(); drawOrbit(); draw(true); drawRail(); if (!$('panel').hidden) drawPanel(); }
+  function drawAll() { drawUsage(); drawOrbit(); drawMoons(); draw(true); drawRail(); if (!$('panel').hidden) drawPanel(); }
 
   function openPanel(v) {
     const show = v === undefined ? $('panel').hidden : v;
@@ -1443,6 +1536,8 @@
     $('think').setAttribute('aria-checked', String(S.think));
     S.useComputer = prefs.computer !== false;
     $('computer').setAttribute('aria-checked', String(S.useComputer));
+    S.useWeb = !!prefs.web;
+    $('web').setAttribute('aria-checked', String(S.useWeb));
     if (prefs.rail === false && !overlay()) $('app').classList.add('no-rail');
     S.profile = prefs.profile === 'enterprise' && (HOST !== 'web' || entKey()) ? 'enterprise' : 'personal';   // (no key here any more: Personal)
     let got = await loadProfile();
@@ -1455,6 +1550,7 @@
     if (window.Work) window.Work.setup({ h, owner, hueOf });
     if (prefs.work && !overlay()) openWork(true);
     drawAll();
+    loadSubs();
     $('input').focus();
     keyLanding();
     linkLanding();
@@ -1480,6 +1576,7 @@
     $('send').addEventListener('click', send);
     $('think').addEventListener('click', () => setThink(!S.think));
     $('computer').addEventListener('click', () => setComputer(!S.useComputer));
+    $('web').addEventListener('click', () => setWeb(!S.useWeb));
     $('attach').addEventListener('click', () => $('file').click());
     $('file').addEventListener('change', (e) => { attach([...e.target.files]); e.target.value = ''; });
     for (const b of document.querySelectorAll('.profile button')) b.addEventListener('click', () => switchProfile(b.dataset.profile));

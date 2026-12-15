@@ -20,7 +20,7 @@
     openscad: { title: 'OpenSCAD', empty: 'Euclid works in OpenSCAD: every version of the model, what it measures, and whether it passes its check. Euclid comes with Lambda.' },
     computer: { title: 'Computer', empty: 'Its own computer: a private Linux machine with a terminal, files and a web browser. Ask it to do something there (sort some files, look something up, write and run a script) and you\'ll see each step here.' },
   };
-  const COMPUTER = ['run', 'list_files', 'read_file', 'search', 'write_file', 'edit_file', 'open_page', 'click', 'fill_form', 'back', 'done'];
+  const COMPUTER = ['run', 'list_files', 'read_file', 'search', 'write_file', 'edit_file', 'search_web', 'open_page', 'click', 'fill_form', 'back', 'done'];
 
   function el(tag, attrs, ...kids) { return H.h(tag, attrs, ...kids); }
 
@@ -272,16 +272,20 @@
 
   // ── each model's own computer: its terminal, its files and its browser ────────────────────────────────────
   const AREA = { run: 'terminal', list_files: 'files', read_file: 'files', search: 'files', write_file: 'files', edit_file: 'files',
-    open_page: 'browser', click: 'browser', fill_form: 'browser', back: 'browser' };
+    search_web: 'browser', open_page: 'browser', click: 'browser', fill_form: 'browser', back: 'browser' };
 
   function exitOf(result) {
     const m = /^exit code (-?\d+) \(([\d.]+) s\)\n?/.exec(result || '');
     return m ? { code: +m[1], secs: m[2], out: result.slice(m[0].length) } : { code: null, out: result || '' };
   }
 
-  function pageOf(result) {
+  function pageOf(result, name, args) {
     const r = String(result || '');
     if (/^error:/.test(r)) return { error: r.replace(/^error:\s*/, '') };
+    if (name === 'search_web') {                             // (a search: its results, as the model saw them)
+      const q = String((args && args.query) || (/^Search: (.*)$/m.exec(r) || [])[1] || '');
+      return { title: 'Results for "' + q + '"', url: 'Search: ' + q, body: r.split('\n').slice(2).join('\n').trim() };
+    }
     const title = (/^Page: (.*)$/m.exec(r) || [])[1] || '';
     const url = (/^Address: (.*)$/m.exec(r) || [])[1] || '';
     const body = r.split('\n').slice(r.indexOf('\nStatus:') >= 0 ? 4 : 3).join('\n').trim();
@@ -322,10 +326,10 @@
     } else {
       const visits = steps.filter((x) => AREA[x.c.function.name] === 'browser' && x.result !== undefined);
       const at = Math.min(state.page === undefined ? visits.length - 1 : state.page, visits.length - 1);
-      const pg = visits.length ? pageOf(visits[at].result) : null;
+      const pg = visits.length ? pageOf(visits[at].result, visits[at].c.function.name, visits[at].args) : null;
       body = !pg ? el('p', { class: 'ws-empty', text: 'It hasn\'t opened a page yet.' }) : el('div', { class: 'pc-web' },
         visits.length > 1 ? el('div', { class: 'pc-visits' }, ...visits.map((v, k) => el('button', {
-          class: k === at ? 'on' : '', onclick: () => { state.page = k; redraw(); }, title: pageOf(v.result).url || v.c.function.name,
+          class: k === at ? 'on' : '', onclick: () => { state.page = k; redraw(); }, title: pageOf(v.result, v.c.function.name, v.args).url || v.c.function.name,
           text: String(k + 1) }))) : null,
         el('div', { class: 'pc-address', text: pg.error ? (visits[at].args.url || human(visits[at].c.function.name)) : pg.url }),
         pg.error ? el('p', { class: 'pc-error', text: pg.error })
