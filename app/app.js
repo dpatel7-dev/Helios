@@ -398,7 +398,7 @@
       draw();
       if (said === 'no') return 'the person said no: not done';
       approved = true;
-      always = said === 'always';
+      always = said === 'always' && !info.noAlways;
       if (always) info.allowed = true;
     }
     const r = await call('POST', '/helios/local/connectors/call', { name, args, approved, always }, signal);
@@ -844,7 +844,8 @@
           const once = h('button', { class: 'btn btn-sol', text: 'Allow once', onclick: () => resolve('yes') });
           body.append(h('div', { class: 'ask-line', text: (S.models.find((m) => m.id === planet().model) || {}).name + ' wants to use ' + o.who + ': ' + o.what + '. It can change things, so it\'s asking you first.' }),
             h('h6', { text: 'What it would send' }), h('pre', { text: JSON.stringify(args, null, 2) }),
-            h('div', { class: 'ask-btns' }, once, h('button', { class: 'btn btn-ghost', text: 'Always allow ' + o.what, onclick: () => resolve('always') }),
+            h('div', { class: 'ask-btns' }, once, (S.conn && S.conn.info[c.function.name] || {}).noAlways ? null   // (an order: asked every time)
+              : h('button', { class: 'btn btn-ghost', text: 'Always allow ' + o.what, onclick: () => resolve('always') }),
               h('button', { class: 'btn btn-ghost', text: 'Don\'t allow', onclick: () => resolve('no') })));
           requestAnimationFrame(() => once.focus());
         } else {

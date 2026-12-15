@@ -10,6 +10,7 @@ const M = require('./models');
 const L = require('./look');
 const { readCsv } = require('./files');
 const mcp = require('./mcp');
+const links = require('./links');
 const VERSION = require('../package.json').version;
 
 const HELP = `
@@ -43,6 +44,10 @@ const HELP = `
   ${L.bold('helios mcp add')} NAME -- COMMAND ARGS...       a server on this computer
   ${L.bold('helios mcp add')} NAME https://... [--header "Authorization: Bearer ..."]   one on the web
   ${L.bold('helios mcp list')}  ·  ${L.bold('helios mcp remove')} NAME
+  ${L.bold('helios link alpaca')}                       Kepler Trader's broker (practice money unless the owner turns live on)
+  ${L.bold('helios link alpaca')} --per-order 500 --per-day 2000 --loss-stop 200   its limits, in dollars
+  ${L.bold('helios link home_assistant')} URL          Hermes Home's house (a long-lived access token)
+  ${L.bold('helios links')}  ·  ${L.bold('helios unlink')} NAME     kept on this computer only
 
   --line nyx | primal | aegis   which line (Nyx unless you change it)     --json   the answer as JSON     --think   let Phaethon think first
 
@@ -50,7 +55,7 @@ const HELP = `
 `;
 
 // ── the command line ────────────────────────────────────────────────────────────────────────────────────
-const VALUED = ['hold', 'line', 'seed', 'fleet', 'table', 'at', 'add', 'late', 'like', 'made-up', 'wind', 'header', 'port'];
+const VALUED = ['hold', 'line', 'seed', 'fleet', 'table', 'at', 'add', 'late', 'like', 'made-up', 'wind', 'header', 'port', 'per-order', 'per-day', 'loss-stop'];
 
 function parse(argv) {
   const o = { _: [], late: [] };
@@ -389,6 +394,59 @@ async function aegisSetup() {
   } finally { rl.close(); }
 }
 
+/** helios link alpaca | home_assistant URL, helios links, helios unlink NAME: kept on this computer only. */
+async function linkCommand(o) {
+  const [first, name, url] = o._;
+  if (first === 'links') {
+    const v = links.view();
+    if (!Object.keys(v).length) { console.log(L.dim('  Nothing linked. helios link alpaca  or  helios link home_assistant http://homeassistant.local:8123')); return 0; }
+    if (v.alpaca) console.log('  alpaca          ' + v.alpaca.money + L.dim(', at most $' + v.alpaca.limits.per_order + ' an order, $' + v.alpaca.limits.per_day + ' a day, stops after losing $' + v.alpaca.limits.loss_stop + ' in a day'));
+    if (v.home_assistant) console.log('  home_assistant  ' + v.home_assistant.at);
+    return 0;
+  }
+  if (first === 'unlink') { console.log(links.unlink(name || '') ? '  Unlinked ' + name + ': its keys are gone from this computer.' : '  Nothing called ' + name + ' is linked.'); return 0; }
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    if (name === 'alpaca') {
+      const have = links.read().alpaca;
+      const limits = { per_order: o['per-order'], per_day: o['per-day'], loss_stop: o['loss-stop'] };
+      if (have && (o.live || o.paper || Object.values(limits).some((x) => x !== undefined))) {
+        if (o.live) {
+          console.log(L.fg('#ff7a7a', '  Live trading uses real money in the account.') + ' Only the account\'s owner should turn it on.');
+          const a = await ask(rl, '  If you are the account\'s owner and want real orders, type ' + L.bold('live') + ': ');
+          if (a !== 'live') { console.log('  Left on practice money.'); return 1; }
+        }
+        const change = {};
+        for (const [k, v] of Object.entries(limits)) if (v !== undefined) change[k] = v;
+        if (o.live) change.live = true;
+        if (o.paper) change.live = false;
+        const now = links.setAlpaca(change);
+        console.log('  ' + L.fg('#8fd16a', 'Alpaca: ' + (now.live ? 'real money' : 'practice money')) + L.dim(', at most $' + now.limits.per_order + ' an order, $' + now.limits.per_day + ' a day, stops after losing $' + now.limits.loss_stop + ' in a day'));
+        return 0;
+      }
+      console.log(L.dim('  From alpaca.markets: make a paper-trading account, then Your API Keys. Kepler Trader starts with practice money.'));
+      const key = await ask(rl, '  API key ID: ');
+      const secret = await ask(rl, '  Secret key: ', { hidden: true });
+      links.link('alpaca', { key, secret });
+      console.log('  ' + L.fg('#8fd16a', 'Linked Alpaca, with practice money.') + L.dim(' Limits: $' + links.LIMITS.per_order + ' an order, $' + links.LIMITS.per_day + ' a day (helios link alpaca --per-order N to change).'));
+      return 0;
+    }
+    if (name === 'home_assistant') {
+      if (!url) { console.log('  helios link home_assistant http://homeassistant.local:8123'); return 2; }
+      console.log(L.dim('  In Home Assistant: your profile, Security, Long-lived access tokens, Create token.'));
+      const token = await ask(rl, '  Access token: ', { hidden: true });
+      links.link('home_assistant', { url, token });
+      console.log('  ' + L.fg('#8fd16a', 'Linked Home Assistant at ' + new URL(url).origin + '.') + L.dim(' Hermes asks you before it changes anything.'));
+      return 0;
+    }
+    console.log('  You can link: alpaca, home_assistant.');
+    return 2;
+  } catch (e) {
+    console.error('  ' + e.message);
+    return 1;
+  } finally { rl.close(); }
+}
+
 async function mcpCommand(o) {
   const [, what, name] = o._;
   if (what === 'add') {
@@ -553,6 +611,7 @@ async function main(argv) {
     if (first === 'login') return await login(o);
     if (first === 'app') return await app(o);
     if (first === 'mcp') return await mcpCommand(o);
+    if (first === 'link' || first === 'links' || first === 'unlink') return await linkCommand(o);
     if (first === 'wake') {
       const line = o.line || cfg.line, hold = Math.max(0, Math.min(Number(o.hold || 180), 900));
       const r = line === 'aegis' ? await api.aegisWake(cfg, o._[1] || 'all', hold) : await api.wake(cfg, ['hyperion', 'phaethon', 'code'], hold);

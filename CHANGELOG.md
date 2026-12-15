@@ -9,6 +9,9 @@
   key). Its computer can search too. Phaethon Research searches whenever it's picked.
 - Under an answer, **Read** lists the pages the model read to write it.
 - The computer's Browser tab shows each search: what it searched for and what it found.
+- Link a broker or your home (desktop app): `helios link alpaca` for Kepler Trader (practice money unless the
+  account's owner turns live on; limits per order, per day and a daily loss stop; every order asks you first) and
+  `helios link home_assistant URL` for Hermes Home. The keys stay on your computer.
 
 ## 1.6.0
 - Each model's own computer, like Claude's: a private Linux machine in the cloud with a terminal, its files and a
