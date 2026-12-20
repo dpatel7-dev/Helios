@@ -58,12 +58,26 @@ function allowAlways(tool) {
   write(d);
 }
 
+/**
+ * How to start a connector's command. On Windows, a program given by its full
+ * path (node.exe, python.exe) starts directly, so a space in the path (C:\Program
+ * Files) is fine. A plain name (npx, uvx) or a .cmd goes through cmd.exe, which
+ * is what finds npx.cmd, with every part quoted. → [command, args, shell]
+ */
+function launchable(command, args, platform = process.platform) {
+  if (platform !== 'win32') return [command, args, false];
+  const direct = /[\\/]/.test(command) && !/\.(cmd|bat)$/i.test(command);
+  if (direct) return [command, args, false];
+  const q = (x) => { const v = String(x); return v && !/[\s"&|<>^%()]/.test(v) ? v : '"' + v.replace(/"/g, '""') + '"'; };
+  return [[command, ...args].map(q).join(' '), [], true];
+}
+
 // ── talking to a server (JSON-RPC 2.0) ──────────────────────────────────────────────────────────────────────────
 class StdioServer {
   constructor(name, spec) {
     this.name = name;
-    this.proc = spawn(spec.command, spec.args || [], { env: { ...process.env, ...(spec.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'],
-      shell: process.platform === 'win32' });
+    const [cmd, args, shell] = launchable(spec.command, spec.args || []);
+    this.proc = spawn(cmd, args, { env: { ...process.env, ...(spec.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'], shell, windowsHide: true });
     this.waiting = new Map();
     this.buf = '';
     this.err = '';
@@ -198,4 +212,4 @@ class Connectors {
   close() { for (const s of Object.values(this.servers)) s.close(); }
 }
 
-module.exports = { Connectors, add, remove, read, allowAlways, file, PROTOCOL };
+module.exports = { launchable, Connectors, add, remove, read, allowAlways, file, PROTOCOL };

@@ -100,6 +100,12 @@ test('an Aegis key: only a real one, kept for you alone, and it unlocks the line
   if (process.platform !== 'win32') assert.strictEqual(fs.statSync(config.file()).mode & 0o077, 0);
 });
 
+test('connectors start on Windows too, even from a folder with a space in it', () => {
+  assert.deepStrictEqual(mcp.launchable('C:\\Program Files\\nodejs\\node.exe', ['C:\\my notes\\s.js'], 'win32'), ['C:\\Program Files\\nodejs\\node.exe', ['C:\\my notes\\s.js'], false]);
+  assert.deepStrictEqual(mcp.launchable('npx', ['-y', 'pkg', 'C:\\My Files'], 'win32'), ['npx -y pkg "C:\\My Files"', [], true]);
+  assert.deepStrictEqual(mcp.launchable('npx', ['-y', 'pkg'], 'darwin'), ['npx', ['-y', 'pkg'], false]);
+});
+
 test('connectors: added, started, and their tools named server__tool', async () => {
   assert.throws(() => mcp.add('Bad Name', { command: 'x' }));
   assert.throws(() => mcp.add('web', { url: 'http://example.com/mcp' }));        // (the web: https only)

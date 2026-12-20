@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.7.1
+- Windows: connectors whose program sits in a folder with a space in its name (like C:\Program Files) start properly now. A plain name like `npx` or `uvx` still works.
+
 ## 1.7.0
 - Sub-models: on a line that has them (Lambda), each model has three, shown as small moons under the model you're
   talking to (Phaethon: Research, Writer, Tutor; Phaethon Code: Backend Dev, Debugger, Frontend Stylist; Kepler:
